@@ -19,6 +19,7 @@ Route::middleware('auth:api')->get('/user', function (Request $request) {
 });
 
 Route::get('/kalender-publik', 'PublicCalendarController@index')->name('calendar.public');
+Route::get('/pengumuman-pta', 'PtaAnnouncementFeedController@index')->name('pta.announcements.feed');
 
 Route::post('/chatbot/agenda', 'ChatbotAgendaController@index')
     ->middleware(\App\Http\Middleware\EnsureChatbotApiKey::class)

@@ -79,6 +79,10 @@ class LeaveApprovalService
     public function submit(LeaveRequest $leaveRequest, $applicantSignatureData = null)
     {
         DB::transaction(function () use ($leaveRequest) {
+                $current = LeaveRequest::lockForUpdate()->findOrFail($leaveRequest->id);
+                if ($current->status === LeaveRequest::STATUS_CANCELLED) {
+                    throw ValidationException::withMessages(['status' => 'Pengajuan cuti sudah dibatalkan.']);
+                }
                 $steps = $this->buildApprovalSteps($leaveRequest);
                 if (empty($steps)) {
                     throw ValidationException::withMessages(['status' => 'Rantai approval cuti belum terbentuk.']);
@@ -142,6 +146,7 @@ class LeaveApprovalService
         $linkedApproval = null;
 
         DB::transaction(function () use ($approval, $actor, $note, $grantTravelLeave, &$linkedApproval) {
+            $leaveRequest = $this->lockPendingRequest($approval);
             $actedAt = Carbon::now();
             $approval->status = 'approved';
             $approval->action = 'approved';
@@ -151,7 +156,6 @@ class LeaveApprovalService
             $approval->signature_size = null;
             $approval->note = $note;
             $approval->save();
-            $leaveRequest = $approval->leaveRequest;
             $this->ensureLegacySamePersonFinalApproval($leaveRequest, $approval);
             $linkedApproval = $this->approveMatchingFinalStage(
                 $leaveRequest,
@@ -238,6 +242,7 @@ class LeaveApprovalService
         }
         $previousStatus = $approval->status;
         DB::transaction(function () use ($approval, $actor, $note) {
+            $leaveRequest = $this->lockPendingRequest($approval);
             $actedAt = Carbon::now();
             $approval->status = 'rejected';
             $approval->action = 'rejected';
@@ -247,8 +252,6 @@ class LeaveApprovalService
             $approval->signature_size = null;
             $approval->note = $note;
             $approval->save();
-            $leaveRequest = $approval->leaveRequest;
-
             $leaveRequest->approvals()
                 ->where('step_no', '>', $approval->step_no)
                 ->whereIn('status', ['waiting', 'pending'])
@@ -305,6 +308,7 @@ class LeaveApprovalService
 
         $previousStatus = $approval->status;
         DB::transaction(function () use ($approval, $actor, $note, $approvalStatus, $requestStatus) {
+            $leaveRequest = $this->lockPendingRequest($approval);
             $approval->status = $approvalStatus;
             $approval->action = $approvalStatus;
             $approval->acted_at = Carbon::now();
@@ -314,7 +318,6 @@ class LeaveApprovalService
             $approval->note = $note;
             $approval->save();
 
-            $leaveRequest = $approval->leaveRequest;
             $leaveRequest->status = $requestStatus;
             $leaveRequest->is_deferred = $requestStatus === LeaveRequest::STATUS_DEFERRED;
             $leaveRequest->deferred_reason = $requestStatus === LeaveRequest::STATUS_DEFERRED ? $note : null;
@@ -335,6 +338,19 @@ class LeaveApprovalService
             'new_values_json' => ['status' => $approvalStatus],
             'note' => $note,
         ], $actor);
+    }
+
+    private function lockPendingRequest(LeaveApproval $approval): LeaveRequest
+    {
+        $leaveRequest = LeaveRequest::lockForUpdate()->findOrFail($approval->leave_request_id);
+        $approval->refresh();
+        if ($leaveRequest->status === LeaveRequest::STATUS_CANCELLED || $approval->status !== 'pending') {
+            throw ValidationException::withMessages(['status' => 'Persetujuan cuti ini sudah tidak dapat diproses.']);
+        }
+
+        $approval->setRelation('leaveRequest', $leaveRequest);
+
+        return $leaveRequest;
     }
 
     protected function ensureLegacySamePersonFinalApproval(LeaveRequest $leaveRequest, LeaveApproval $approval)

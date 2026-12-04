@@ -35,9 +35,7 @@ class PersuratanRegisterReportService
                     : '-',
                 'letter_number' => $letter->nomor_surat ?: '-',
                 'nature' => ucfirst((string) ($letter->sifat ?: '-')),
-                'sender_type' => $letter->opsi_pengirim === 'mahkamah_agung'
-                    ? 'Mahkamah Agung'
-                    : 'Non Mahkamah Agung',
+                'sender_type' => $letter->label_jenis_pengirim,
                 'sender' => $letter->pengirim ?: '-',
                 'date' => optional($letter->tanggal_surat)->format('Y-m-d') ?: '-',
                 'subject' => $letter->perihal ?: '-',

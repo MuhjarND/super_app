@@ -27,7 +27,7 @@
                     <td data-label="Pengirim">
                         <span class="badge badge-{{ $surat->opsi_pengirim == 'mahkamah_agung' ? 'primary' : 'secondary' }}"
                             style="font-size: 0.7rem;">
-                            {{ $surat->opsi_pengirim == 'mahkamah_agung' ? 'MA' : 'Non-MA' }}
+                            {{ ['mahkamah_agung' => 'MA', 'badilag' => 'Badilag', 'non_mahkamah_agung' => 'Non-MA'][$surat->jenis_pengirim] ?? '-' }}
                         </span>
                         <div class="mt-1">{{ $surat->pengirim }}</div>
                     </td>

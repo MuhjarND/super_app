@@ -16,6 +16,7 @@ use App\Services\LeaveExistingRequestSyncService;
 use App\Services\LeaveValidationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Schema;
 
@@ -190,37 +191,77 @@ class LeaveRequestController extends Controller
     {
         $this->abortIfUnauthorized();
         if (!$this->moduleReady()) { return $this->setupResponse('Modul Cuti Belum Diaktifkan'); }
-        $this->authorize('cancel', $leaveRequest);
-        $oldStatus = $leaveRequest->status;
+        $this->cancelRequest($leaveRequest, 'cancel');
 
-        DB::transaction(function () use ($leaveRequest, $oldStatus) {
+        return redirect()->route('cuti.show', $leaveRequest)->with('success', 'Pengajuan cuti dibatalkan.');
+    }
+
+    public function cancelFromReport(Request $request, LeaveRequest $leaveRequest)
+    {
+        $this->authorize('cancelFromReport', $leaveRequest);
+        if (!$this->moduleReady()) { return $this->setupResponse('Modul Cuti Belum Diaktifkan'); }
+
+        $validated = $request->validate([
+            'cancellation_reason' => 'required|string|max:500',
+        ], [
+            'cancellation_reason.required' => 'Alasan pembatalan wajib diisi.',
+            'cancellation_reason.string' => 'Alasan pembatalan harus berupa teks.',
+            'cancellation_reason.max' => 'Alasan pembatalan maksimal 500 karakter.',
+        ]);
+
+        $this->cancelRequest($leaveRequest, 'cancelFromReport', $validated['cancellation_reason']);
+
+        return back()->with('success', 'Pengajuan cuti pegawai berhasil dibatalkan.');
+    }
+
+    private function cancelRequest(LeaveRequest $leaveRequest, string $ability, ?string $reason = null): void
+    {
+        [$leaveRequest, $oldStatus, $filePaths] = DB::transaction(function () use ($leaveRequest, $ability, $reason) {
+            $leaveRequest = LeaveRequest::lockForUpdate()->findOrFail($leaveRequest->id);
+            $this->authorize($ability, $leaveRequest);
+            $oldStatus = $leaveRequest->status;
             $leaveRequest->status = LeaveRequest::STATUS_CANCELLED;
             $leaveRequest->cancelled_at = now();
             $leaveRequest->updated_by = auth()->id();
+            if ($reason !== null) {
+                $leaveRequest->cancellation_reason = $reason;
+            }
             $leaveRequest->save();
 
             if (in_array($oldStatus, [LeaveRequest::STATUS_SUBMITTED, LeaveRequest::STATUS_UNDER_REVIEW, LeaveRequest::STATUS_VERIFIED], true)) {
                 $this->balanceService->restore($leaveRequest);
+            } elseif (in_array($oldStatus, [LeaveRequest::STATUS_APPROVED, LeaveRequest::STATUS_COMPLETED], true)) {
+                $this->balanceService->restore($leaveRequest, true);
             }
 
-            $this->documentService->removeCancelledLetterArtifacts($leaveRequest);
+            $leaveRequest->approvals()->whereIn('status', ['pending', 'waiting'])->update([
+                'status' => 'cancelled',
+                'action' => 'cancelled',
+                'acted_at' => $leaveRequest->cancelled_at,
+            ]);
+
+            return [$leaveRequest, $oldStatus, $this->documentService->removeCancelledLetterArtifacts($leaveRequest)];
         });
 
-        $leaveRequest->refresh();
+        if ($filePaths && !Storage::disk('public')->delete($filePaths)) {
+            Log::warning('File surat cuti yang dibatalkan gagal dihapus.', ['leave_request_id' => $leaveRequest->id]);
+        }
         event(new LeaveRequestStatusChanged($leaveRequest, auth()->user(), $oldStatus, $leaveRequest->status, 'cancelled'));
-        return redirect()->route('cuti.show', $leaveRequest)->with('success', 'Pengajuan cuti dibatalkan.');
     }
 
     public function requestRevision(LeaveRequest $leaveRequest, Request $request)
     {
         $this->abortIfUnauthorized();
         if (!$this->moduleReady()) { return $this->setupResponse('Modul Cuti Belum Diaktifkan'); }
-        $this->authorize('update', $leaveRequest);
-        $leaveRequest->status = LeaveRequest::STATUS_DRAFT;
-        $leaveRequest->revision_number = (int) $leaveRequest->revision_number + 1;
-        $leaveRequest->revision_note = $request->input('revision_note');
-        $leaveRequest->updated_by = auth()->id();
-        $leaveRequest->save();
+        DB::transaction(function () use ($leaveRequest, $request) {
+            $leaveRequest = LeaveRequest::lockForUpdate()->findOrFail($leaveRequest->id);
+            $this->authorize('update', $leaveRequest);
+            $leaveRequest->status = LeaveRequest::STATUS_DRAFT;
+            $leaveRequest->revision_number = (int) $leaveRequest->revision_number + 1;
+            $leaveRequest->revision_note = $request->input('revision_note');
+            $leaveRequest->updated_by = auth()->id();
+            $leaveRequest->save();
+        });
         return redirect()->route('cuti.index', ['edit' => $leaveRequest->id])->with('success', 'Pengajuan dibuka untuk revisi.');
     }
 

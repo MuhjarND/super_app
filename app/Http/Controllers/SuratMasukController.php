@@ -11,10 +11,12 @@ use App\User;
 use App\Disposisi;
 use App\Services\WhatsAppNotificationService;
 use App\Services\DocumentPreviewService;
+use App\Services\PtaAnnouncementClient;
 use App\Support\DocumentFilename;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 
 class SuratMasukController extends Controller
 {
@@ -305,11 +307,12 @@ class SuratMasukController extends Controller
 
         $request->validate([
             'nomor_surat' => 'required|string|max:255',
-            'opsi_pengirim' => 'required|in:mahkamah_agung,non_mahkamah_agung',
-            'klasifikasi_kode_id' => 'required_if:opsi_pengirim,mahkamah_agung|nullable|exists:klasifikasi_kodes,id',
+            'opsi_pengirim' => 'required|in:' . implode(',', array_keys(SuratMasuk::SENDER_OPTIONS)),
+            'klasifikasi_kode_id' => 'required_if:opsi_pengirim,mahkamah_agung,badilag|nullable|exists:klasifikasi_kodes,id',
             'kategori_surat_id' => 'nullable|exists:kategori_surats,id',
             'pengirim' => 'required|string|max:255',
-            'perihal' => 'required|string',
+            'perihal' => $request->boolean('pta_announcement') ? 'required|string|max:255' : 'required|string',
+            'pta_announcement' => 'nullable|boolean',
             'tanggal_surat' => 'required|date',
             'sifat' => 'required|in:biasa,rahasia,sangat_rahasia',
             'file' => 'required|file|mimes:pdf,doc,docx,jpg,jpeg,png|max:10240',
@@ -328,6 +331,7 @@ class SuratMasukController extends Controller
             'virtual_participant_ids.*' => 'exists:users,id',
         ]);
 
+        $publication = $this->ptaPublicationDate($request);
         $sync = $this->syncKategoriDanKlasifikasi(
             $request->opsi_pengirim,
             $request->klasifikasi_kode_id,
@@ -344,7 +348,9 @@ class SuratMasukController extends Controller
 
             $suratMasuk = SuratMasuk::create([
                 'nomor_surat' => $request->nomor_surat,
-                'opsi_pengirim' => $request->opsi_pengirim,
+                'opsi_pengirim' => $request->opsi_pengirim === 'badilag' ? 'mahkamah_agung' : $request->opsi_pengirim,
+                'pengirim_badilag' => $request->opsi_pengirim === 'badilag',
+                'pta_announcement_at' => $publication,
                 'klasifikasi_kode_id' => $sync['klasifikasi_kode_id'],
                 'kategori_surat_id' => $sync['kategori_surat_id'],
                 'pengirim' => $request->pengirim,
@@ -371,6 +377,8 @@ class SuratMasukController extends Controller
             throw $e;
         }
 
+        $ptaSynced = $publication ? app(PtaAnnouncementClient::class)->sync($suratMasuk->id) : null;
+
         $this->notifyIncomingLetterRecipients($suratMasuk);
 
         if ($agenda) {
@@ -386,12 +394,13 @@ class SuratMasukController extends Controller
             $virtualMeeting ? 'agenda virtual' : null,
         ]);
 
-        return response()->json([
-            'success' => true,
-            'message' => $createdItems
+        return $this->savedResponse(
+            $createdItems
                 ? 'Surat masuk dan ' . implode(' serta ', $createdItems) . ' berhasil disimpan.'
                 : 'Surat masuk berhasil disimpan.',
-        ]);
+            $ptaSynced,
+            (bool) $publication
+        );
     }
 
     protected function notifyIncomingLetterRecipients(SuratMasuk $suratMasuk)
@@ -557,11 +566,12 @@ class SuratMasukController extends Controller
 
         $request->validate([
             'nomor_surat' => 'required|string|max:255',
-            'opsi_pengirim' => 'required|in:mahkamah_agung,non_mahkamah_agung',
-            'klasifikasi_kode_id' => 'required_if:opsi_pengirim,mahkamah_agung|nullable|exists:klasifikasi_kodes,id',
+            'opsi_pengirim' => 'required|in:' . implode(',', array_keys(SuratMasuk::SENDER_OPTIONS)),
+            'klasifikasi_kode_id' => 'required_if:opsi_pengirim,mahkamah_agung,badilag|nullable|exists:klasifikasi_kodes,id',
             'kategori_surat_id' => 'nullable|exists:kategori_surats,id',
             'pengirim' => 'required|string|max:255',
-            'perihal' => 'required|string',
+            'perihal' => $request->boolean('pta_announcement') ? 'required|string|max:255' : 'required|string',
+            'pta_announcement' => 'nullable|boolean',
             'tanggal_surat' => 'required|date',
             'sifat' => 'required|in:biasa,rahasia,sangat_rahasia',
             'file' => 'nullable|file|mimes:pdf,doc,docx,jpg,jpeg,png|max:10240',
@@ -575,7 +585,9 @@ class SuratMasukController extends Controller
 
         $data = [
             'nomor_surat' => $request->nomor_surat,
-            'opsi_pengirim' => $request->opsi_pengirim,
+            'opsi_pengirim' => $request->opsi_pengirim === 'badilag' ? 'mahkamah_agung' : $request->opsi_pengirim,
+            'pengirim_badilag' => $request->opsi_pengirim === 'badilag',
+            'pta_announcement_at' => $this->ptaPublicationDate($request, $suratMasuk),
             'klasifikasi_kode_id' => $sync['klasifikasi_kode_id'],
             'kategori_surat_id' => $sync['kategori_surat_id'],
             'pengirim' => $request->pengirim,
@@ -591,6 +603,7 @@ class SuratMasukController extends Controller
             $data['file_path'] = $request->file('file')->store('surat-masuk', 'public');
         }
 
+        $syncPta = $suratMasuk->pta_announcement_at || $data['pta_announcement_at'];
         $suratMasuk->update($data);
         $suratMasuk->agendaPimpinan()->update([
             'judul_agenda' => $suratMasuk->perihal,
@@ -602,10 +615,11 @@ class SuratMasukController extends Controller
             'updated_by' => auth()->id(),
         ]);
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Surat masuk berhasil diperbarui.',
-        ]);
+        return $this->savedResponse(
+            'Surat masuk berhasil diperbarui.',
+            $syncPta ? app(PtaAnnouncementClient::class)->sync($suratMasuk->id) : null,
+            (bool) $data['pta_announcement_at']
+        );
     }
 
     public function destroy(SuratMasuk $suratMasuk)
@@ -621,6 +635,7 @@ class SuratMasukController extends Controller
             Storage::disk('public')->delete($suratMasuk->file_path);
         }
 
+        $syncPta = (bool) $suratMasuk->pta_announcement_at;
         DB::transaction(function () use ($suratMasuk) {
             $suratMasuk->agendaPimpinan()->delete();
             $suratMasuk->virtualMeeting()->delete();
@@ -628,10 +643,27 @@ class SuratMasukController extends Controller
             $suratMasuk->delete();
         });
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Surat masuk berhasil dihapus.',
-        ]);
+        return $this->savedResponse(
+            'Surat masuk berhasil dihapus.',
+            $syncPta ? app(PtaAnnouncementClient::class)->sync($suratMasuk->id) : null
+        );
+    }
+
+    private function savedResponse(string $message, ?bool $ptaSynced, bool $publishing = false)
+    {
+        if ($ptaSynced === true) {
+            $message .= $publishing
+                ? ' Pengumuman sudah terbit di web PTA.'
+                : ' Pengumuman sudah ditarik dari web PTA.';
+        } elseif ($ptaSynced === false) {
+            $message .= ' Web PTA belum mengonfirmasi perubahan pengumuman. Periksa hasil sinkronisasi.';
+        }
+
+        if ($ptaSynced !== null) {
+            session()->flash('pta_announcement_result', ['success' => $ptaSynced, 'message' => $message]);
+        }
+
+        return response()->json(['success' => true, 'message' => $message, 'pta_synced' => $ptaSynced]);
     }
 
     public function previewFile(SuratMasuk $suratMasuk)
@@ -660,12 +692,27 @@ class SuratMasukController extends Controller
         );
     }
 
+    private function ptaPublicationDate(Request $request, ?SuratMasuk $suratMasuk = null)
+    {
+        if (!$request->boolean('pta_announcement')) {
+            return null;
+        }
+
+        if ($request->sifat !== 'biasa') {
+            throw ValidationException::withMessages([
+                'pta_announcement' => 'Hanya surat bersifat Biasa yang boleh dipublikasikan.',
+            ]);
+        }
+
+        return ($suratMasuk->pta_announcement_at ?? null) ?: now();
+    }
+
     protected function syncKategoriDanKlasifikasi($opsiPengirim, $klasifikasiId, $kategoriId)
     {
         $klasifikasi = $this->findKlasifikasiHuruf($klasifikasiId);
         $kategori = $kategoriId ? KategoriSurat::find($kategoriId) : null;
 
-        if ($opsiPengirim !== 'mahkamah_agung') {
+        if ($opsiPengirim === 'non_mahkamah_agung') {
             return [
                 'klasifikasi_kode_id' => null,
                 'kategori_surat_id' => null,

@@ -1175,6 +1175,11 @@
 @endsection
 
 @section('content')
+    @if($ptaResult = session('pta_announcement_result'))
+        <div class="alert alert-{{ $ptaResult['success'] ? 'success' : 'warning' }}" role="status">
+            {{ $ptaResult['message'] }}
+        </div>
+    @endif
     <div class="surat-workflow-filters" role="group" aria-label="Filter tindak lanjut surat masuk">
         @if($hasDelegationFilter)
             <a href="{{ route('surat-masuk.index', array_merge(request()->except(['workflow', 'page']), ['workflow' => 'all'])) }}"
@@ -1258,8 +1263,9 @@
                                     <label>Opsi Pengirim <span class="text-danger">*</span></label>
                                     <select class="form-control" name="opsi_pengirim" id="opsiPengirim" required>
                                         <option value="">-- Pilih --</option>
-                                        <option value="mahkamah_agung">Mahkamah Agung</option>
-                                        <option value="non_mahkamah_agung">Non Mahkamah Agung</option>
+                                        @foreach(\App\SuratMasuk::SENDER_OPTIONS as $value => $label)
+                                            <option value="{{ $value }}">{{ $label }}</option>
+                                        @endforeach
                                     </select>
                                 </div>
                             </div>
@@ -1326,6 +1332,7 @@
                         </div>
 
                         <div class="agenda-option">
+                            @include('surat-masuk._pta-publication', ['inputId' => 'createPtaAnnouncement'])
                             <div class="custom-control custom-checkbox">
                                 <input type="checkbox" class="custom-control-input" id="createAgendaPimpinan" name="agenda_pimpinan" value="1">
                                 <label class="custom-control-label font-weight-bold" for="createAgendaPimpinan">
@@ -1543,8 +1550,9 @@
                                 <div class="form-group">
                                     <label>Opsi Pengirim <span class="text-danger">*</span></label>
                                     <select class="form-control" name="opsi_pengirim" id="editOpsiPengirim" required>
-                                        <option value="mahkamah_agung">Mahkamah Agung</option>
-                                        <option value="non_mahkamah_agung">Non Mahkamah Agung</option>
+                                        @foreach(\App\SuratMasuk::SENDER_OPTIONS as $value => $label)
+                                            <option value="{{ $value }}">{{ $label }}</option>
+                                        @endforeach
                                     </select>
                                 </div>
                             </div>
@@ -1601,6 +1609,7 @@
                                 </div>
                             </div>
                         </div>
+                        @include('surat-masuk._pta-publication', ['inputId' => 'editPtaAnnouncement'])
                     </div>
                     <div class="modal-footer">
                         <button type="button" class="btn btn-outline-secondary" data-dismiss="modal">Batal</button>
@@ -1837,8 +1846,15 @@
                 $klasifikasiSelect.val(selected ? (klasifikasiByKode[selected.kode] || '') : '').trigger('change.select2');
             }
 
+            $('#createForm [name="sifat"], #editSifat').on('change', function () {
+                const checkbox = $(this.form).find('[name="pta_announcement"]');
+                const isPrivate = this.value !== 'biasa';
+                if (isPrivate) checkbox.prop('checked', false);
+                checkbox.prop('disabled', isPrivate);
+            });
+
             function toggleCreateSuratCategory() {
-                const isMahkamahAgung = $('#opsiPengirim').val() === 'mahkamah_agung';
+                const isMahkamahAgung = ['mahkamah_agung', 'badilag'].includes($('#opsiPengirim').val());
                 $('#createKategoriSuratGroup').hide();
                 $('#createKategoriSurat').prop('disabled', false);
 
@@ -1848,7 +1864,7 @@
             }
 
             function toggleEditSuratCategory() {
-                const isMahkamahAgung = $('#editOpsiPengirim').val() === 'mahkamah_agung';
+                const isMahkamahAgung = ['mahkamah_agung', 'badilag'].includes($('#editOpsiPengirim').val());
                 $('#editKategoriSuratGroup').hide();
                 $('#editKategoriSurat').prop('disabled', false);
 
@@ -2040,7 +2056,7 @@
 
             // Toggle klasifikasi
             $('#opsiPengirim').on('change', function () {
-                if ($(this).val() === 'mahkamah_agung') {
+                if (['mahkamah_agung', 'badilag'].includes($(this).val())) {
                     $('#klasifikasiGroup').slideDown();
                     if (!$('#klasifikasiKode').val() && $('#createKategoriSurat').val()) {
                         syncKlasifikasiFromKategori($('#createKategoriSurat'), $('#klasifikasiKode'));
@@ -2058,7 +2074,7 @@
             });
 
             $('#createKategoriSurat').on('change', function () {
-                if ($('#opsiPengirim').val() === 'mahkamah_agung') {
+                if (['mahkamah_agung', 'badilag'].includes($('#opsiPengirim').val())) {
                     syncKlasifikasiFromKategori($('#createKategoriSurat'), $('#klasifikasiKode'));
                 }
             });
@@ -2114,6 +2130,7 @@
                         showToast(res.message, 'success');
                         $('#createModal').modal('hide');
                         $('#createForm')[0].reset();
+                        $('#createForm [name="sifat"]').trigger('change');
                         $('#klasifikasiGroup').hide();
                         $('#createKategoriSurat').val('');
                         $('#klasifikasiKode').val('').trigger('change');
@@ -2171,7 +2188,7 @@
 
             // Edit opsi pengirim toggle
             $('#editOpsiPengirim').on('change', function () {
-                if ($(this).val() === 'mahkamah_agung') {
+                if (['mahkamah_agung', 'badilag'].includes($(this).val())) {
                     $('#editKlasifikasiGroup').slideDown();
                     if (!$('#editKlasifikasi').val() && $('#editKategoriSurat').val()) {
                         syncKlasifikasiFromKategori($('#editKategoriSurat'), $('#editKlasifikasi'));
@@ -2188,7 +2205,7 @@
             });
 
             $('#editKategoriSurat').on('change', function () {
-                if ($('#editOpsiPengirim').val() === 'mahkamah_agung') {
+                if (['mahkamah_agung', 'badilag'].includes($('#editOpsiPengirim').val())) {
                     syncKlasifikasiFromKategori($('#editKategoriSurat'), $('#editKlasifikasi'));
                 }
             });
@@ -2274,7 +2291,7 @@
             $('#detailNomor').text(d.nomor);
             $('#detailKategoriSurat').text(d.kategoriSuratLabel || '-');
             $('#detailPengirim').text(d.pengirim);
-            $('#detailOpsi').text(d.opsiPengirim === 'mahkamah_agung' ? 'Mahkamah Agung' : 'Non Mahkamah Agung');
+            $('#detailOpsi').text(d.opsiPengirimLabel);
             $('#detailPerihal').text(d.perihal);
             $('#detailTanggal').text(d.tanggal);
             $('#detailSifat').text(d.sifat);
@@ -2356,9 +2373,10 @@
             $('#editPengirim').val(d.pengirim);
             $('#editPerihal').val(d.perihal);
             $('#editTanggal').val(d.tanggal);
-            $('#editSifat').val(d.sifat);
+            $('#editPtaAnnouncement').prop('checked', Number(d.ptaAnnouncement) === 1);
+            $('#editSifat').val(d.sifat).trigger('change');
 
-            if (d.opsiPengirim === 'mahkamah_agung') {
+            if (['mahkamah_agung', 'badilag'].includes(d.opsiPengirim)) {
                 $('#editKlasifikasiGroup').show();
                 if (!d.klasifikasi && d.kategoriSurat) {
                     $('#editKategoriSurat').trigger('change');

@@ -8,12 +8,15 @@ use App\LeaveRequest;
 use App\LeaveRequestDocument;
 use App\LeaveType;
 use App\KlasifikasiKode;
+use App\PdfVerification;
 use App\SuratKeluar;
 use App\Support\DocumentFilename;
 use Barryvdh\DomPDF\Facade as PDF;
 use Carbon\Carbon;
 use DateTimeInterface;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Optional;
@@ -71,22 +74,20 @@ class LeaveDocumentService
 
     public function streamDecisionLetter(LeaveRequest $leaveRequest)
     {
-        $leaveRequest->loadMissing([
-            'user.unit',
-            'user.jabatan',
-            'user.atasanLangsung.jabatan',
-            'leaveType',
-            'documents',
-            'approvals.approver.jabatan',
-            'creator',
-            'suratKeluar',
-        ]);
-        $content = $this->buildDecisionPdfContent($leaveRequest);
+        return DB::transaction(function () use ($leaveRequest) {
+            $leaveRequest = LeaveRequest::lockForUpdate()->findOrFail($leaveRequest->id);
+            abort_if($leaveRequest->status === LeaveRequest::STATUS_CANCELLED, 404, 'Dokumen cuti sudah dibatalkan.');
 
-        return response($content, 200, [
-            'Content-Type' => 'application/pdf',
-            'Content-Disposition' => 'inline; filename="' . $this->buildFilename($leaveRequest) . '"',
-        ]);
+            $leaveRequest->load([
+                'user.unit', 'user.jabatan', 'user.atasanLangsung.jabatan', 'leaveType', 'documents',
+                'approvals.approver.jabatan', 'creator', 'suratKeluar',
+            ]);
+
+            return response($this->buildDecisionPdfContent($leaveRequest), 200, [
+                'Content-Type' => 'application/pdf',
+                'Content-Disposition' => 'inline; filename="' . $this->buildFilename($leaveRequest) . '"',
+            ]);
+        });
     }
 
     public function syncSuratKeluar(LeaveRequest $leaveRequest, $markComplete = false)
@@ -156,17 +157,27 @@ class LeaveDocumentService
         return $suratKeluar->fresh(['creator', 'penerimaInternal', 'klasifikasiKode', 'kodeFungsi', 'kodeKegiatan', 'kodeTransaksi']);
     }
 
-    public function removeCancelledLetterArtifacts(LeaveRequest $leaveRequest)
+    /** Remove document references and return the files to delete after the transaction commits. */
+    public function removeCancelledLetterArtifacts(LeaveRequest $leaveRequest): array
     {
+        $paths = collect();
+        if (Schema::hasTable('pdf_verifications')) {
+            $verifications = PdfVerification::where('module', 'cuti')
+                ->where('document_type', 'formulir_cuti')
+                ->where('document_id', (string) $leaveRequest->id);
+            $paths = $verifications->pluck('file_path');
+            $verifications->delete();
+        }
+
+        if (empty($leaveRequest->letter_number)) {
+            return $paths->filter()->unique()->values()->all();
+        }
+
         $leaveRequest->loadMissing([
             'user.roles',
             'user.activeJabatanDelegations.jabatan',
             'suratKeluar.calendarEvent',
         ]);
-
-        if (empty($leaveRequest->letter_number)) {
-            return;
-        }
 
         $suratKeluar = $leaveRequest->suratKeluar;
 
@@ -185,12 +196,12 @@ class LeaveDocumentService
         if (!$this->isSatkerRequest($leaveRequest)) {
             // Data impor tidak boleh terhapus jika pernah terjadi benturan nomor.
             if ($suratKeluar && empty($suratKeluar->legacy_source_id)) {
-                if ($suratKeluar->file_path) {
-                    Storage::disk('public')->delete($suratKeluar->file_path);
-                }
-
+                $paths = $paths->push($suratKeluar->file_path);
                 $suratKeluar->calendarEvent()->delete();
-                $suratKeluar->pdfVerifications()->delete();
+                if (Schema::hasTable('pdf_verifications')) {
+                    $paths = $paths->merge($suratKeluar->pdfVerifications()->pluck('file_path'));
+                    $suratKeluar->pdfVerifications()->delete();
+                }
                 $suratKeluar->penerimaInternal()->detach();
                 $suratKeluar->delete();
             }
@@ -199,6 +210,8 @@ class LeaveDocumentService
         $leaveRequest->letter_number = null;
         $leaveRequest->save();
         $leaveRequest->unsetRelation('suratKeluar');
+
+        return $paths->filter()->unique()->values()->all();
     }
 
     public function ensureLetterNumber(LeaveRequest $leaveRequest)

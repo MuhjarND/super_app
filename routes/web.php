@@ -203,6 +203,7 @@ Route::middleware(['auth'])->group(function () {
         Route::get('/saldo/excel', 'LeaveReportController@balancesExcel')->name('balances.excel');
         Route::get('/laporan', 'LeaveReportController@index')->name('reports.index');
         Route::put('/laporan/{leaveRequest}/tanggal', 'LeaveReportController@updateReportedDates')->name('reports.dates.update');
+        Route::post('/laporan/{leaveRequest}/batal', 'LeaveRequestController@cancelFromReport')->name('reports.cancel');
         Route::get('/laporan/pdf', 'LeaveReportController@pdf')->name('reports.pdf');
         Route::get('/laporan/excel', 'LeaveReportController@excel')->name('reports.excel');
 

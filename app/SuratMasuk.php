@@ -6,10 +6,18 @@ use Illuminate\Database\Eloquent\Model;
 
 class SuratMasuk extends Model
 {
+    public const SENDER_OPTIONS = [
+        'mahkamah_agung' => 'Mahkamah Agung',
+        'badilag' => 'Badilag',
+        'non_mahkamah_agung' => 'Non Mahkamah Agung',
+    ];
+
     protected $fillable = [
         'legacy_source_id',
         'nomor_surat',
         'opsi_pengirim',
+        'pengirim_badilag',
+        'pta_announcement_at',
         'klasifikasi_kode_id',
         'kategori_surat_id',
         'pengirim',
@@ -21,7 +29,32 @@ class SuratMasuk extends Model
         'created_by'
     ];
 
-    protected $dates = ['tanggal_surat'];
+    protected $dates = ['tanggal_surat', 'pta_announcement_at'];
+
+    public function getJenisPengirimAttribute()
+    {
+        return $this->opsi_pengirim === 'mahkamah_agung' && $this->pengirim_badilag
+            ? 'badilag'
+            : $this->opsi_pengirim;
+    }
+
+    public function getLabelJenisPengirimAttribute()
+    {
+        return self::SENDER_OPTIONS[$this->jenis_pengirim] ?? '-';
+    }
+
+    public function ptaAnnouncementPayload(): ?array
+    {
+        if ($this->sifat !== 'biasa' || !$this->pta_announcement_at) {
+            return null;
+        }
+
+        return [
+            'title' => trim($this->perihal),
+            'sender_type' => $this->jenis_pengirim,
+            'published_at' => $this->pta_announcement_at->toIso8601String(),
+        ];
+    }
 
     public function getPublicShareUrlAttribute()
     {
@@ -238,8 +271,7 @@ class SuratMasuk extends Model
 
     public function getPengirimLengkapAttribute()
     {
-        $tipe = $this->opsi_pengirim == 'mahkamah_agung' ? 'Mahkamah Agung' : 'Non Mahkamah Agung';
-        return $tipe . ' - ' . $this->pengirim;
+        return $this->label_jenis_pengirim . ' - ' . $this->pengirim;
     }
 
     public function getStatusBadgeAttribute()

@@ -248,7 +248,7 @@
                             <td>
                                 <span
                                     class="badge badge-{{ $suratMasuk->opsi_pengirim == 'mahkamah_agung' ? 'primary' : 'secondary' }}">
-                                    {{ $suratMasuk->opsi_pengirim == 'mahkamah_agung' ? 'Mahkamah Agung' : 'Non Mahkamah Agung' }}
+                                    {{ $suratMasuk->label_jenis_pengirim }}
                                 </span>
                             </td>
                         </tr>

@@ -30,6 +30,12 @@ return [
         'region' => env('AWS_DEFAULT_REGION', 'us-east-1'),
     ],
 
+    'pta' => [
+        'announcement_token' => env('PAPEDA_ANNOUNCEMENT_TOKEN'),
+        'announcement_push_url' => env('PTA_ANNOUNCEMENT_PUSH_URL'),
+        'announcement_push_token' => env('PAPEDA_ANNOUNCEMENT_PUSH_TOKEN'),
+    ],
+
     'whatsapp' => [
         'provider' => env('WHATSAPP_PROVIDER', 'fonnte'),
         'api_url' => env('WHATSAPP_API_URL', env('FONNTE_API_URL', 'https://api.fonnte.com/send')),

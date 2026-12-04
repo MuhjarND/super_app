@@ -2,6 +2,7 @@
 
 namespace Tests\Unit;
 
+use App\LeaveBalance;
 use App\LeaveRequest;
 use App\LeaveType;
 use App\Role;
@@ -9,11 +10,15 @@ use App\Services\DocumentQrCodeService;
 use App\Services\IntegratedCalendarService;
 use App\Services\LeaveDocumentService;
 use App\Services\PdfVerificationService;
+use App\Services\WhatsAppNotificationService;
 use App\SuratKeluar;
 use App\SuratKeluarCalendarEvent;
 use App\User;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Mockery;
 use Tests\TestCase;
 
@@ -60,27 +65,12 @@ class LeaveCancellationCleanupTest extends TestCase
             $table->boolean('is_active')->default(true);
             $table->timestamps();
         });
-        Schema::create('leave_types', function (Blueprint $table) {
-            $table->id();
-            $table->string('code');
-            $table->string('name');
-            $table->timestamps();
-        });
-        Schema::create('leave_requests', function (Blueprint $table) {
-            $table->id();
-            $table->string('request_number')->nullable();
-            $table->string('letter_number')->nullable();
-            $table->unsignedBigInteger('user_id');
-            $table->unsignedBigInteger('leave_type_id');
-            $table->string('status');
-            $table->date('start_date');
-            $table->date('end_date');
-            $table->string('purpose')->nullable();
-            $table->string('leave_address')->nullable();
-            $table->string('unit_snapshot')->nullable();
-            $table->timestamp('cancelled_at')->nullable();
-            $table->timestamps();
-        });
+        require_once database_path('migrations/2026_03_23_000002_create_leave_management_tables.php');
+        require_once database_path('migrations/2026_03_23_000003_add_leave_contact_fields_to_leave_requests_table.php');
+        require_once database_path('migrations/2026_12_03_000001_add_cancellation_reason_to_leave_requests.php');
+        (new \CreateLeaveManagementTables())->up();
+        (new \AddLeaveContactFieldsToLeaveRequestsTable())->up();
+        (new \AddCancellationReasonToLeaveRequests())->up();
         Schema::create('surat_keluars', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('legacy_source_id')->nullable();
@@ -104,7 +94,9 @@ class LeaveCancellationCleanupTest extends TestCase
         Schema::create('pdf_verifications', function (Blueprint $table) {
             $table->id();
             $table->string('module');
+            $table->string('document_type');
             $table->unsignedBigInteger('document_id');
+            $table->string('file_path')->nullable();
             $table->timestamps();
         });
     }
@@ -115,8 +107,7 @@ class LeaveCancellationCleanupTest extends TestCase
         Schema::dropIfExists('surat_keluar_calendar_events');
         Schema::dropIfExists('surat_keluar_penerima');
         Schema::dropIfExists('surat_keluars');
-        Schema::dropIfExists('leave_requests');
-        Schema::dropIfExists('leave_types');
+        (new \CreateLeaveManagementTables())->down();
         Schema::dropIfExists('user_jabatan_delegations');
         Schema::dropIfExists('role_user');
         Schema::dropIfExists('roles');
@@ -146,6 +137,69 @@ class LeaveCancellationCleanupTest extends TestCase
         $this->assertNull($leaveRequest->fresh()->letter_number);
         $this->assertDatabaseMissing('surat_keluars', ['id' => $suratKeluar->id]);
         $this->assertDatabaseMissing('surat_keluar_calendar_events', ['surat_keluar_id' => $suratKeluar->id]);
+    }
+
+    /** @dataProvider cancellableLeaveStatuses */
+    public function test_personnel_admin_cancels_from_report_and_notifies_employee($status, $usedDays, $reservedDays): void
+    {
+        Notification::fake();
+        Storage::fake('public');
+        [$employee, $leaveType] = $this->baseData();
+        $leaveType->update(['requires_balance' => true]);
+        $number = '904/KPTA.W31-A/KP5.3/VII/2026';
+        $leave = $this->leaveRequest($employee, $leaveType, $number, $status);
+        $leave->update(['requested_days' => 3, 'approved_days' => 3]);
+        $balance = LeaveBalance::create([
+            'user_id' => $employee->id, 'leave_type_id' => $leaveType->id, 'year' => 2026,
+            'entitlement' => 12, 'used_days' => $usedDays, 'reserved_days' => $reservedDays,
+        ]);
+        $approval = $leave->approvals()->create(['step_no' => 1, 'role_name' => 'ppk', 'status' => 'pending']);
+        $letter = $this->suratKeluar($number);
+        $letter->update(['file_path' => 'letters/cuti.pdf']);
+        Storage::disk('public')->put('letters/cuti.pdf', 'uji');
+        Storage::disk('public')->put('pdf-verifications/form-cuti.pdf', 'uji');
+        DB::table('pdf_verifications')->insert([
+            'module' => 'cuti', 'document_type' => 'formulir_cuti', 'document_id' => $leave->id,
+            'file_path' => 'pdf-verifications/form-cuti.pdf',
+        ]);
+
+        $admin = User::create(['name' => 'Admin Kepegawaian Uji']);
+        $role = Role::create(['name' => 'admin_kepegawaian', 'display_name' => 'Admin Kepegawaian']);
+        $admin->roles()->attach($role);
+        $reason = 'Pegawai mengajukan pembatalan karena jadwal berubah.';
+        $this->mock(WhatsAppNotificationService::class)->shouldReceive('notifyLeaveRequestStatus')->once()
+            ->withArgs(function ($request, $recipient, $title, $message, $actor, $note) use ($leave, $employee, $admin, $reason) {
+                return $request->id === $leave->id && $request->status === LeaveRequest::STATUS_CANCELLED
+                    && $recipient->id === $employee->id && $actor === $admin->name && $note === $reason;
+            });
+
+        $url = route('cuti.reports.cancel', $leave);
+        $this->actingAs($employee)->post($url, ['cancellation_reason' => $reason])->assertForbidden();
+        $this->actingAs($admin)->from(route('cuti.reports.index'))->post($url, [])->assertSessionHasErrors('cancellation_reason');
+        $this->assertSame($status, $leave->fresh()->status);
+        $this->post($url, ['cancellation_reason' => $reason])->assertRedirect(route('cuti.reports.index'));
+        $this->post($url, ['cancellation_reason' => $reason])->assertForbidden();
+
+        $this->assertDatabaseHas('leave_requests', [
+            'id' => $leave->id, 'status' => LeaveRequest::STATUS_CANCELLED, 'letter_number' => null,
+            'cancellation_reason' => $reason, 'updated_by' => $admin->id,
+        ]);
+        $this->assertDatabaseHas('leave_audit_trails', ['leave_request_id' => $leave->id, 'event' => 'cancelled', 'note' => $reason]);
+        $this->assertSame('cancelled', $approval->fresh()->status);
+        $this->assertSame(2, $balance->fresh()->used_days);
+        $this->assertSame(1, $balance->fresh()->reserved_days);
+        $this->assertDatabaseMissing('surat_keluars', ['id' => $letter->id]);
+        $this->assertDatabaseMissing('pdf_verifications', ['module' => 'cuti', 'document_id' => $leave->id]);
+        Storage::disk('public')->assertMissing(['letters/cuti.pdf', 'pdf-verifications/form-cuti.pdf']);
+        $this->get(route('cuti.surat', $leave))->assertNotFound();
+    }
+
+    public function cancellableLeaveStatuses(): array
+    {
+        return [
+            'approved balance is restored' => [LeaveRequest::STATUS_APPROVED, 5, 1],
+            'submitted balance is released' => [LeaveRequest::STATUS_SUBMITTED, 2, 4],
+        ];
     }
 
     public function test_satker_cancellation_clears_manual_number_without_deleting_an_existing_letter(): void

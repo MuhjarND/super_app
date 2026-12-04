@@ -4,6 +4,11 @@
 
 @section('content')
 @include('admin._alerts')
+@php
+    $cancellableIds = $leaveRequests->getCollection()->filter(function ($leaveRequest) {
+        return auth()->user()->can('cancelFromReport', $leaveRequest);
+    })->modelKeys();
+@endphp
 <div class="d-flex justify-content-between align-items-center mb-3">
     <div><h3 class="mb-1">Laporan Pengajuan Cuti</h3><p class="text-muted mb-0">Rekap pengajuan, approval, dan status dokumen final cuti.</p></div>
     <div class="app-action-group">
@@ -34,7 +39,12 @@
                                     <br><small class="text-info">Termasuk {{ $leaveRequest->requestedTravelLeaveDays() }} hari cuti perjalanan</small>
                                 @endif
                             </td>
-                            <td>{!! $leaveRequest->status_badge !!}</td>
+                            <td>
+                                {!! $leaveRequest->status_badge !!}
+                                @if($leaveRequest->cancellation_reason)
+                                    <div class="small text-muted mt-1">{{ $leaveRequest->cancellation_reason }}</div>
+                                @endif
+                            </td>
                             <td><small class="text-muted">{{ $leaveRequest->approvals->where('status','approved')->count() }}/{{ $leaveRequest->approvals->count() }} selesai</small></td>
                             <td class="app-action-cell">
                                 <div class="app-action-group">
@@ -54,7 +64,17 @@
                                             <i class="fas fa-calendar-alt"></i>
                                         </button>
                                     @endif
-                                    @if(!in_array($leaveRequest->status, ['approved','rejected']) && !$canEditLeaveDates)
+                                    @if(in_array($leaveRequest->id, $cancellableIds, true))
+                                        <button type="button" class="app-icon-btn delete js-cancel-reported-leave"
+                                            title="Batalkan cuti" aria-label="Batalkan cuti {{ optional($leaveRequest->user)->name }}"
+                                            data-toggle="modal" data-target="#reportedLeaveCancelModal"
+                                            data-cancel-url="{{ route('cuti.reports.cancel', $leaveRequest) }}"
+                                            data-leave-request-id="{{ $leaveRequest->id }}"
+                                            data-employee-name="{{ optional($leaveRequest->user)->name }}"
+                                            data-period="{{ $leaveRequest->period_label }}">
+                                            <i class="fas fa-ban" aria-hidden="true"></i>
+                                        </button>
+                                    @elseif(!in_array($leaveRequest->status, ['approved','rejected']) && !$canEditLeaveDates)
                                         <span class="text-muted">-</span>
                                     @endif
                                 </div>
@@ -116,6 +136,61 @@
         </div>
     </div>
 </div>
+@endif
+
+@if($cancellableIds)
+<div class="modal fade" id="reportedLeaveCancelModal" tabindex="-1" aria-labelledby="reportedLeaveCancelTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="reportedLeaveCancelTitle">Batalkan Cuti Pegawai</h5>
+                <button type="button" class="close" data-dismiss="modal" aria-label="Tutup"><span aria-hidden="true">&times;</span></button>
+            </div>
+            <form method="POST" id="reportedLeaveCancelForm">
+                @csrf
+                <input type="hidden" name="cancel_leave_request_id" id="reportedLeaveCancelId">
+                <div class="modal-body">
+                    <p><strong id="reportedLeaveCancelEmployee"></strong><br><span id="reportedLeaveCancelPeriod"></span></p>
+                    <div class="form-group mb-0">
+                        <label for="reportedLeaveCancelReason">Alasan pembatalan</label>
+                        <textarea name="cancellation_reason" id="reportedLeaveCancelReason" class="form-control" rows="3" maxlength="500" required></textarea>
+                        <small class="form-text text-muted">Surat cuti yang diterbitkan PAPEDA akan dihapus dari Surat Keluar. Notifikasi pembatalan dikirim ke WhatsApp pegawai.</small>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" data-dismiss="modal">Kembali</button>
+                    <button type="submit" class="btn btn-danger">Batalkan Cuti</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+@push('scripts')
+<script>
+    $(function () {
+        const $form = $('#reportedLeaveCancelForm');
+        const $reason = $('#reportedLeaveCancelReason');
+        $('.js-cancel-reported-leave').on('click', function () {
+            $form.attr('action', this.dataset.cancelUrl);
+            $('#reportedLeaveCancelId').val(this.dataset.leaveRequestId);
+            $('#reportedLeaveCancelEmployee').text(this.dataset.employeeName);
+            $('#reportedLeaveCancelPeriod').text(this.dataset.period);
+            $reason.val('');
+        });
+
+        @if($errors->has('cancellation_reason'))
+            const rejectedId = @json(old('cancel_leave_request_id'));
+            $('.js-cancel-reported-leave').filter(function () {
+                return this.dataset.leaveRequestId === rejectedId;
+            }).first().trigger('click');
+            const previousReason = @json(old('cancellation_reason'));
+            if (typeof previousReason === 'string') {
+                $reason.val(previousReason);
+            }
+        @endif
+    });
+</script>
+@endpush
 @endif
 @endsection
 

@@ -210,17 +210,22 @@ class LeaveBalanceService
         }
     }
 
-    public function restore(LeaveRequest $leaveRequest)
+    public function restore(LeaveRequest $leaveRequest, bool $wasConsumed = false)
     {
         if (!$leaveRequest->leaveType || !$leaveRequest->leaveType->requires_balance) { return; }
-        DB::transaction(function () use ($leaveRequest) {
+        DB::transaction(function () use ($leaveRequest, $wasConsumed) {
             $balance = LeaveBalance::where('user_id', $leaveRequest->user_id)
                 ->where('leave_type_id', $leaveRequest->leave_type_id)
                 ->where('year', $this->yearFromLeaveRequest($leaveRequest))
+                ->lockForUpdate()
                 ->first();
             if (!$balance) { return; }
-            $days = $leaveRequest->requestedBalanceDays();
-            $balance->reserved_days = max(0, (int) $balance->reserved_days - $days);
+
+            if ($wasConsumed) {
+                $balance->used_days = max(0, $balance->used_days - $leaveRequest->approvedBalanceDays());
+            } else {
+                $balance->reserved_days = max(0, $balance->reserved_days - $leaveRequest->requestedBalanceDays());
+            }
             $this->recalculateRemaining($balance);
         });
     }

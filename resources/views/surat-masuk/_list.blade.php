@@ -40,7 +40,9 @@
                             data-preview-url="{{ route('surat-masuk.preview', $surat) }}"
                             data-update-url="{{ route('surat-masuk.update', $surat) }}"
                             data-delete-url="{{ route('surat-masuk.destroy', $surat) }}" data-nomor="{{ $surat->nomor_surat }}"
-                            data-opsi-pengirim="{{ $surat->opsi_pengirim }}"
+                            data-opsi-pengirim="{{ $surat->jenis_pengirim }}"
+                            data-opsi-pengirim-label="{{ $surat->label_jenis_pengirim }}"
+                            data-pta-announcement="{{ $surat->pta_announcement_at ? 1 : 0 }}"
                             data-kategori-surat="{{ $surat->kategori_surat_id }}"
                             data-kategori-surat-label="{{ optional($surat->kategoriSurat)->kode ? optional($surat->kategoriSurat)->kode . ' - ' . optional($surat->kategoriSurat)->nama : '' }}"
                             data-klasifikasi="{{ $surat->klasifikasi_kode_id }}" data-pengirim="{{ $surat->pengirim }}"
@@ -91,12 +93,15 @@
                             </td>
                             <td class="surat-mobile-extra">
                                 <span class="{{ $surat->opsi_pengirim == 'mahkamah_agung' ? 'badge-ma' : 'badge-non-ma' }}">
-                                    {{ $surat->opsi_pengirim == 'mahkamah_agung' ? 'Mahkamah Agung' : 'Non Mahkamah Agung' }}
+                                    {{ $surat->label_jenis_pengirim }}
                                 </span>
                                 <div class="pengirim-nama">{{ $surat->pengirim }}</div>
                             </td>
                             <td style="max-width: 220px;">
                                 {{ Str::limit($surat->perihal, 80) }}
+                                @if($surat->pta_announcement_at)
+                                    <span class="badge badge-success">Pengumuman PTA</span>
+                                @endif
                             </td>
                             <td class="surat-mobile-extra">{{ $surat->tanggal_surat->format('Y-m-d') }}</td>
                             <td class="surat-mobile-extra">{{ $surat->created_at->format('Y-m-d') }}</td>

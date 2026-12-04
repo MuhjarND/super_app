@@ -3,6 +3,7 @@
 namespace App\Listeners;
 
 use App\Events\LeaveRequestStatusChanged;
+use App\LeaveRequest;
 use App\Notifications\LeaveWorkflowNotification;
 use App\Services\WhatsAppNotificationService;
 use Illuminate\Support\Facades\Log;
@@ -19,6 +20,10 @@ class SendLeaveStatusNotification
     public function handle(LeaveRequestStatusChanged $event)
     {
         $leaveRequest = $event->leaveRequest->fresh(['user', 'leaveType', 'approvals.approver']);
+        if (!$leaveRequest || ($leaveRequest->status === LeaveRequest::STATUS_CANCELLED && $event->eventName !== 'cancelled')) {
+            return;
+        }
+
         $requester = $leaveRequest->user;
         $pendingApproval = $leaveRequest->approvals->firstWhere('status', 'pending');
 
@@ -47,7 +52,8 @@ class SendLeaveStatusNotification
                 $requesterPayload['title'],
                 $requesterPayload['message'],
                 optional($event->actor)->name,
-                optional($leaveRequest->approvals->where('status', 'rejected')->sortByDesc('id')->first())->note ?: $leaveRequest->revision_note
+                $leaveRequest->cancellation_reason
+                    ?: (optional($leaveRequest->approvals->where('status', 'rejected')->sortByDesc('id')->first())->note ?: $leaveRequest->revision_note)
             );
         }
 
@@ -121,7 +127,9 @@ class SendLeaveStatusNotification
         if ($eventName === 'cancelled' || $leaveRequest->status === 'cancelled') {
             return [
                 'title' => 'Pengajuan cuti dibatalkan',
-                'message' => 'Pengajuan cuti Bapak/Ibu telah dibatalkan dan tidak lagi diproses.',
+                'message' => $leaveRequest->cancellation_reason
+                    ? 'Pengajuan cuti Bapak/Ibu telah dibatalkan oleh pengelola kepegawaian.'
+                    : 'Pengajuan cuti Bapak/Ibu telah dibatalkan dan tidak lagi diproses.',
             ];
         }
 

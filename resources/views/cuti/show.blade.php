@@ -168,7 +168,8 @@
 @php
     $isApprovalMode = isset($leaveApproval);
     $canVerifyDocuments = $isApprovalMode && in_array($leaveApproval->role_name, ['verifikator_dokumen', 'ppk'], true);
-    $canOpenPdf = in_array($leaveRequest->status, [\App\LeaveRequest::STATUS_APPROVED, \App\LeaveRequest::STATUS_REJECTED, \App\LeaveRequest::STATUS_CHANGED, \App\LeaveRequest::STATUS_DEFERRED, \App\LeaveRequest::STATUS_COMPLETED], true) || $isApprovalMode;
+    $canOpenPdf = $leaveRequest->status !== \App\LeaveRequest::STATUS_CANCELLED
+        && (in_array($leaveRequest->status, [\App\LeaveRequest::STATUS_APPROVED, \App\LeaveRequest::STATUS_REJECTED, \App\LeaveRequest::STATUS_CHANGED, \App\LeaveRequest::STATUS_DEFERRED, \App\LeaveRequest::STATUS_COMPLETED], true) || $isApprovalMode);
     $canEditSubmit = in_array($leaveRequest->status, [\App\LeaveRequest::STATUS_DRAFT, \App\LeaveRequest::STATUS_CHANGED, \App\LeaveRequest::STATUS_DEFERRED], true);
     $canCancelRequest = in_array($leaveRequest->status, [\App\LeaveRequest::STATUS_DRAFT, \App\LeaveRequest::STATUS_SUBMITTED, \App\LeaveRequest::STATUS_UNDER_REVIEW, \App\LeaveRequest::STATUS_VERIFIED], true);
     $nextFinalApproval = $isApprovalMode
@@ -320,6 +321,12 @@
                 <div class="leave-summary-item" style="grid-column: 1 / -1;">
                     <span class="leave-summary-label">Catatan Keputusan</span>
                     <div class="leave-summary-value">{{ $leaveRequest->revision_note }}</div>
+                </div>
+            @endif
+            @if($leaveRequest->cancellation_reason)
+                <div class="leave-summary-item" style="grid-column: 1 / -1;">
+                    <span class="leave-summary-label">Alasan Pembatalan</span>
+                    <div class="leave-summary-value">{{ $leaveRequest->cancellation_reason }}</div>
                 </div>
             @endif
             @if($leaveRequest->deferred_reason)

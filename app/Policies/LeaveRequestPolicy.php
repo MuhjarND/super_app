@@ -19,5 +19,20 @@ class LeaveRequestPolicy
 
     public function update(User $user, LeaveRequest $leaveRequest) { return ((int) $leaveRequest->user_id === (int) $user->id) && in_array($leaveRequest->status, [LeaveRequest::STATUS_DRAFT, LeaveRequest::STATUS_CHANGED, LeaveRequest::STATUS_DEFERRED], true) && !$leaveRequest->isLocked(); }
     public function submit(User $user, LeaveRequest $leaveRequest) { return $this->update($user, $leaveRequest); }
-    public function cancel(User $user, LeaveRequest $leaveRequest) { return $user->isSuperAdmin() || (((int) $leaveRequest->user_id === (int) $user->id) && in_array($leaveRequest->status, [LeaveRequest::STATUS_DRAFT, LeaveRequest::STATUS_SUBMITTED, LeaveRequest::STATUS_UNDER_REVIEW, LeaveRequest::STATUS_VERIFIED], true) && !$leaveRequest->isLocked()); }
+    public function cancel(User $user, LeaveRequest $leaveRequest)
+    {
+        return $leaveRequest->status !== LeaveRequest::STATUS_CANCELLED
+            && ($user->isSuperAdmin() || (((int) $leaveRequest->user_id === (int) $user->id) && in_array($leaveRequest->status, [LeaveRequest::STATUS_DRAFT, LeaveRequest::STATUS_SUBMITTED, LeaveRequest::STATUS_UNDER_REVIEW, LeaveRequest::STATUS_VERIFIED], true) && !$leaveRequest->isLocked()));
+    }
+
+    public function cancelFromReport(User $user, LeaveRequest $leaveRequest)
+    {
+        return $user->canAccessLeaveReports()
+            && ($user->isSuperAdmin() || $user->hasRole('admin_kepegawaian'))
+            && in_array($leaveRequest->status, [
+                LeaveRequest::STATUS_SUBMITTED, LeaveRequest::STATUS_UNDER_REVIEW, LeaveRequest::STATUS_VERIFIED,
+                LeaveRequest::STATUS_APPROVED, LeaveRequest::STATUS_COMPLETED,
+                LeaveRequest::STATUS_CHANGED, LeaveRequest::STATUS_DEFERRED,
+            ], true);
+    }
 }
