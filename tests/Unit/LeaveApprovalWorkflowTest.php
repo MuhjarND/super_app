@@ -2,16 +2,24 @@
 
 namespace Tests\Unit;
 
+use App\LeaveAuditTrail;
 use App\LeaveRequest;
+use App\LeaveType;
+use App\Role;
 use App\Services\ActivityAuditService;
 use App\Services\LeaveApprovalService;
 use App\Services\LeaveBalanceService;
 use App\Services\LeaveDocumentService;
 use App\Services\LeaveNumberService;
+use App\Services\WhatsAppNotificationService;
 use App\User;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\ViewErrorBag;
 use Illuminate\Validation\ValidationException;
 use Mockery;
 use Tests\TestCase;
@@ -82,6 +90,7 @@ class LeaveApprovalWorkflowTest extends TestCase
             $table->string('code');
             $table->string('name');
             $table->boolean('requires_balance')->default(false);
+            $table->string('status')->default('active');
             $table->timestamps();
         });
         Schema::create('leave_requests', function (Blueprint $table) {
@@ -97,10 +106,19 @@ class LeaveApprovalWorkflowTest extends TestCase
             $table->unsignedInteger('approved_days')->default(0);
             $table->unsignedInteger('workday_count')->default(0);
             $table->boolean('travel_leave_requested')->default(false);
+            $table->unsignedInteger('travel_leave_days')->default(0);
             $table->boolean('travel_leave_granted')->default(false);
+            $table->boolean('is_abroad')->default(false);
+            $table->string('abroad_country')->nullable();
             $table->string('purpose')->default('Cuti');
+            $table->string('leave_address')->nullable();
+            $table->string('contact_phone')->nullable();
+            $table->string('status_asn_snapshot')->nullable();
+            $table->string('unit_snapshot')->nullable();
+            $table->string('jabatan_snapshot')->nullable();
             $table->string('status')->default('draft');
             $table->timestamp('submitted_at')->nullable();
+            $table->timestamp('verified_at')->nullable();
             $table->string('applicant_signature_path')->nullable();
             $table->string('applicant_signature_mime')->nullable();
             $table->unsignedBigInteger('applicant_signature_size')->nullable();
@@ -108,6 +126,7 @@ class LeaveApprovalWorkflowTest extends TestCase
             $table->timestamp('rejected_at')->nullable();
             $table->text('revision_note')->nullable();
             $table->timestamp('locked_at')->nullable();
+            $table->unsignedBigInteger('created_by')->nullable();
             $table->unsignedBigInteger('updated_by')->nullable();
             $table->timestamps();
         });
@@ -115,7 +134,27 @@ class LeaveApprovalWorkflowTest extends TestCase
             $table->id();
             $table->unsignedBigInteger('leave_request_id');
             $table->boolean('is_verified')->default(false);
+            $table->string('document_type');
+            $table->string('original_name');
+            $table->string('file_path');
+            $table->string('mime_type')->nullable();
+            $table->unsignedBigInteger('file_size')->default(0);
+            $table->unsignedBigInteger('verified_by')->nullable();
+            $table->timestamp('verified_at')->nullable();
+            $table->text('verification_note')->nullable();
             $table->timestamps();
+        });
+        Schema::create('leave_audit_trails', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('leave_request_id');
+            $table->unsignedBigInteger('actor_id');
+            $table->string('event');
+            $table->json('old_values_json')->nullable();
+            $table->json('new_values_json')->nullable();
+            $table->text('note')->nullable();
+            $table->string('ip_address')->nullable();
+            $table->text('user_agent')->nullable();
+            $table->timestamp('created_at');
         });
         Schema::create('leave_approvals', function (Blueprint $table) {
             $table->id();
@@ -137,6 +176,7 @@ class LeaveApprovalWorkflowTest extends TestCase
 
     protected function tearDown(): void
     {
+        Schema::dropIfExists('leave_audit_trails');
         Schema::dropIfExists('leave_approvals');
         Schema::dropIfExists('leave_request_documents');
         Schema::dropIfExists('leave_requests');
@@ -151,6 +191,91 @@ class LeaveApprovalWorkflowTest extends TestCase
         Mockery::close();
 
         parent::tearDown();
+    }
+
+    public function test_personnel_admin_submits_for_an_employee_and_completes_only_verification(): void
+    {
+        $this->withoutMiddleware();
+        Storage::fake('public');
+        Notification::fake();
+        $admin = User::findOrFail($this->createUser('Admin Kepegawaian'));
+        $supervisorId = $this->createUser('Atasan Langsung');
+        $finalApproverId = $this->createUser('Pejabat Berwenang');
+        $employee = User::findOrFail($this->createUser('Pegawai', [
+            'atasan_langsung_id' => $supervisorId,
+            'pejabat_berwenang_id' => $finalApproverId,
+        ]));
+        $admin->roles()->attach(Role::create(['name' => 'admin_kepegawaian', 'display_name' => 'Admin Kepegawaian']));
+        $employee->roles()->attach(Role::create(['name' => 'pegawai', 'display_name' => 'Pegawai']));
+        $leaveTypeId = DB::table('leave_types')->insertGetId(['code' => 'CS', 'name' => 'Cuti Sakit']);
+        $data = [
+            '_leave_form_mode' => 'represent',
+            'employee_id' => $employee->id,
+            'leave_type_id' => $leaveTypeId,
+            'start_date' => '2027-01-04',
+            'end_date' => '2027-01-05',
+            'purpose' => 'Keperluan pengujian',
+            'leave_address' => 'Alamat pengujian',
+        ];
+
+        $this->mock(LeaveNumberService::class, function ($mock) {
+            $mock->shouldReceive('next')->once()->andReturn(['formatted' => '001/CUTI/2027']);
+        });
+        $this->mock(WhatsAppNotificationService::class, function ($mock) use ($employee, $supervisorId) {
+            $mock->shouldReceive('notifyLeaveRequestSubmitted')->once()->withArgs(function ($leave, $recipient) use ($employee) {
+                return $leave->status === LeaveRequest::STATUS_VERIFIED && $recipient->is($employee);
+            });
+            $mock->shouldReceive('notifyLeaveApprovalPending')->once()->withArgs(function ($approval) use ($supervisorId) {
+                return $approval->role_name === 'atasan_langsung' && (int) $approval->approver_id === $supervisorId;
+            });
+        });
+
+        $this->actingAs($employee)->post(route('cuti.represent.store'), $data)->assertForbidden();
+        $this->actingAs($admin)->post(route('cuti.represent.store'), array_merge($data, [
+            'employee_id' => $admin->id,
+        ]))->assertSessionHasErrors('employee_id');
+        session()->forget('errors');
+        $this->actingAs($admin)->post(route('cuti.represent.store'), $data)->assertSessionHasErrors('documents');
+        $this->assertSame(0, LeaveRequest::query()->count());
+
+        session()->forget('errors');
+        $response = $this->withoutExceptionHandling()->post(route('cuti.represent.store'), $data + [
+            'documents' => [UploadedFile::fake()->create('lampiran.pdf', 10, 'application/pdf')],
+        ]);
+        $response->assertSessionHasNoErrors();
+        $leave = LeaveRequest::query()->firstOrFail();
+        $response->assertRedirect(route('cuti.show', $leave));
+        $this->assertTrue($leave->wasSubmittedOnBehalf());
+        $this->assertSame($employee->id, (int) $leave->user_id);
+        $this->assertSame($admin->id, (int) $leave->created_by);
+        $this->assertSame(LeaveRequest::STATUS_VERIFIED, $leave->status);
+        $this->assertNotNull($leave->verified_at);
+        $this->assertSame(2, $leave->requested_days);
+        $this->assertSame(['approved', 'pending', 'waiting'], $leave->approvals->pluck('status')->all());
+        $this->assertSame([$admin->id, $supervisorId, $finalApproverId], $leave->approvals->pluck('approver_id')->map(function ($id) {
+            return (int) $id;
+        })->all());
+        $this->assertCount(1, $leave->documents);
+        $document = $leave->documents->first();
+        $this->assertTrue($document->is_verified);
+        $this->assertSame($admin->id, (int) $document->verified_by);
+        Storage::disk('public')->assertExists($document->file_path);
+        $this->assertSame($admin->id, (int) LeaveAuditTrail::where('event', 'submitted')->firstOrFail()->actor_id);
+        $this->assertFalse(app(LeaveDocumentService::class)->buildApplicantSignatureVerificationData($leave)['valid']);
+
+        $form = view('cuti.partials.form-modal', [
+            'mode' => 'represent',
+            'leaveTypes' => LeaveType::query()->get(),
+            'representedEmployees' => collect([$employee]),
+            'errors' => new ViewErrorBag(),
+        ])->render();
+        $this->assertStringContainsString('Ajukan dan Verifikasi', $form);
+        $this->assertStringContainsString(route('cuti.represent.store'), $form);
+
+        $this->post(route('cuti.store'), $data)->assertRedirect();
+        $draft = LeaveRequest::where('status', LeaveRequest::STATUS_DRAFT)->firstOrFail();
+        $this->assertSame($admin->id, (int) $draft->user_id);
+        $this->assertFalse($draft->wasSubmittedOnBehalf());
     }
 
     public function test_kasubag_kepegawaian_is_the_mandatory_first_step(): void

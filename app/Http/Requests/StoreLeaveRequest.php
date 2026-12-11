@@ -2,18 +2,25 @@
 
 namespace App\Http\Requests;
 
+use App\LeaveRequest;
 use App\LeaveType;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
 class StoreLeaveRequest extends FormRequest
 {
-    public function authorize() { return auth()->check() && auth()->user()->canAccessLeaveModule(); }
+    public function authorize()
+    {
+        return $this->user() && $this->user()->canAccessLeaveModule()
+            && (!$this->routeIs('cuti.represent.store') || $this->user()->can('submitOnBehalf', LeaveRequest::class));
+    }
+
     public function rules()
     {
         $isSatker = auth()->check() && auth()->user()->isSatker();
 
         return [
+            'employee_id' => $this->routeIs('cuti.represent.store') ? 'required|integer|min:1' : 'nullable',
             'letter_number' => [
                 $isSatker ? 'required' : 'nullable',
                 'string',
@@ -37,7 +44,7 @@ class StoreLeaveRequest extends FormRequest
             'travel_leave_requested' => 'nullable|boolean',
             'travel_leave_days' => 'nullable|required_if:travel_leave_requested,1|integer|min:1|max:365',
             'travel_leave_proof' => 'nullable|required_if:travel_leave_requested,1|file|max:10240|mimes:pdf,jpg,jpeg,png,doc,docx',
-            '_leave_form_mode' => 'nullable|string|in:create,edit',
+            '_leave_form_mode' => 'nullable|string|in:create,edit,represent',
             '_leave_request_id' => 'nullable|integer',
             'documents.*' => 'file|max:10240|mimes:pdf,jpg,jpeg,png,doc,docx',
         ];
@@ -46,6 +53,8 @@ class StoreLeaveRequest extends FormRequest
     public function messages()
     {
         return [
+            'employee_id.required' => 'Pilih pegawai yang diwakili.',
+            'employee_id.integer' => 'Pilih pegawai yang valid.',
             'letter_number.required' => 'Nomor surat satuan kerja wajib diisi.',
             'letter_number.unique' => 'Nomor surat satuan kerja tersebut sudah digunakan pada pengajuan cuti lain.',
             'travel_leave_proof.required_if' => 'Bukti cuti perjalanan wajib dilampirkan.',

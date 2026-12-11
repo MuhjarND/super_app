@@ -11,7 +11,10 @@ class RecordLeaveAuditTrail
     public function handle($event)
     {
         if ($event instanceof LeaveRequestSubmitted) {
-            $this->createAudit($event->leaveRequest->id, $event->actor->id, 'submitted', null, ['status' => $event->leaveRequest->status], 'Pengajuan cuti disubmit.');
+            $note = $event->leaveRequest->wasSubmittedOnBehalf()
+                ? 'Cuti diajukan atas nama pegawai dan diverifikasi oleh Admin Kepegawaian.'
+                : 'Pengajuan cuti disubmit.';
+            $this->createAudit($event->leaveRequest->id, $event->actor->id, 'submitted', null, ['status' => $event->leaveRequest->status], $note);
         }
         if ($event instanceof LeaveRequestStatusChanged) {
             $note = $event->eventName === 'cancelled' ? $event->leaveRequest->cancellation_reason : null;

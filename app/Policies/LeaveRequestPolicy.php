@@ -7,6 +7,11 @@ use App\User;
 
 class LeaveRequestPolicy
 {
+    public function submitOnBehalf(User $user)
+    {
+        return $user->hasRole('admin_kepegawaian') && !$user->isSatker();
+    }
+
     public function view(User $user, LeaveRequest $leaveRequest)
     {
         $leaveRequest->loadMissing('user');

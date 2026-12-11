@@ -25,12 +25,12 @@ class LeaveApprovalService
         $this->auditService = $auditService;
     }
 
-    public function buildApprovalSteps(LeaveRequest $leaveRequest)
+    public function buildApprovalSteps(LeaveRequest $leaveRequest, ?User $representative = null)
     {
         $steps = [];
         $leaveRequest->loadMissing(['user.atasanLangsung.atasanLangsung', 'user.unit', 'user.roles']);
 
-        $personnelVerifierId = $this->resolvePersonnelVerifierId();
+        $personnelVerifierId = $representative ? $representative->id : $this->resolvePersonnelVerifierId();
         if (!$personnelVerifierId) {
             throw ValidationException::withMessages([
                 'approval' => 'Kasubag Kepegawaian atau PLT Kasubag Kepegawaian aktif belum ditentukan.',
@@ -76,56 +76,69 @@ class LeaveApprovalService
         return $steps;
     }
 
-    public function submit(LeaveRequest $leaveRequest, $applicantSignatureData = null)
+    public function submit(LeaveRequest $leaveRequest, ?User $representative = null)
     {
-        DB::transaction(function () use ($leaveRequest) {
-                $current = LeaveRequest::lockForUpdate()->findOrFail($leaveRequest->id);
-                if ($current->status === LeaveRequest::STATUS_CANCELLED) {
-                    throw ValidationException::withMessages(['status' => 'Pengajuan cuti sudah dibatalkan.']);
-                }
-                $steps = $this->buildApprovalSteps($leaveRequest);
-                if (empty($steps)) {
-                    throw ValidationException::withMessages(['status' => 'Rantai approval cuti belum terbentuk.']);
-                }
-                $isSatkerRequest = $leaveRequest->user && $leaveRequest->user->isSatker();
-                if (empty($leaveRequest->request_number) && !$isSatkerRequest) {
-                    $number = $this->numberService->next('leave_request', optional($leaveRequest->start_date)->year ?: date('Y'), 'CUTI');
-                    $leaveRequest->request_number = $number['formatted'];
-                }
+        DB::transaction(function () use ($leaveRequest, $representative) {
+            $current = LeaveRequest::lockForUpdate()->findOrFail($leaveRequest->id);
+            if ($current->status === LeaveRequest::STATUS_CANCELLED) {
+                throw ValidationException::withMessages(['status' => 'Pengajuan cuti sudah dibatalkan.']);
+            }
+            $steps = $this->buildApprovalSteps($leaveRequest, $representative);
+            $isSatkerRequest = $leaveRequest->user && $leaveRequest->user->isSatker();
+            if (empty($leaveRequest->request_number) && !$isSatkerRequest) {
+                $number = $this->numberService->next('leave_request', optional($leaveRequest->start_date)->year ?: date('Y'), 'CUTI');
+                $leaveRequest->request_number = $number['formatted'];
+            }
 
-                if (!empty($steps) && optional($leaveRequest->leaveType)->requires_balance) {
-                    $balanceYear = (int) optional($leaveRequest->start_date)->year ?: (int) date('Y');
-                    $balanceSnapshot = $this->balanceService->getBalanceSnapshot(
-                        $leaveRequest->user,
-                        $leaveRequest->leaveType,
-                        $balanceYear
-                    );
-                    $steps[0]['leave_balance_snapshot'] = [
-                        'leave_type_id' => (int) $leaveRequest->leave_type_id,
-                        'year' => $balanceYear,
-                        'remaining_balance' => max(0, (int) ($balanceSnapshot['remaining_balance'] ?? 0)),
-                    ];
-                }
+            if (optional($leaveRequest->leaveType)->requires_balance) {
+                $balanceYear = (int) optional($leaveRequest->start_date)->year ?: (int) date('Y');
+                $balanceSnapshot = $this->balanceService->getBalanceSnapshot(
+                    $leaveRequest->user,
+                    $leaveRequest->leaveType,
+                    $balanceYear
+                );
+                $steps[0]['leave_balance_snapshot'] = [
+                    'leave_type_id' => (int) $leaveRequest->leave_type_id,
+                    'year' => $balanceYear,
+                    'remaining_balance' => max(0, (int) ($balanceSnapshot['remaining_balance'] ?? 0)),
+                ];
+            }
 
-                $leaveRequest->applicant_signature_path = null;
-                $leaveRequest->applicant_signature_mime = null;
-                $leaveRequest->applicant_signature_size = null;
+            $submittedAt = Carbon::now();
+            $verificationNote = 'Diverifikasi saat Admin Kepegawaian mengajukan cuti atas nama pegawai.';
+            if ($representative) {
+                $steps[0]['submitted_on_behalf'] = true;
+                $leaveRequest->verified_at = $submittedAt;
+                $leaveRequest->documents()->update([
+                    'is_verified' => true,
+                    'verified_by' => $representative->id,
+                    'verified_at' => $submittedAt,
+                    'verification_note' => $verificationNote,
+                ]);
+            }
 
-                $leaveRequest->status = LeaveRequest::STATUS_SUBMITTED;
-                $leaveRequest->submitted_at = Carbon::now();
-                $leaveRequest->approved_days = $leaveRequest->requestedTotalDays();
-                $leaveRequest->approver_chain_snapshot = $steps;
-                $leaveRequest->save();
-                $leaveRequest->approvals()->delete();
-                foreach ($steps as $index => $step) {
-                    $leaveRequest->approvals()->create([
-                        'step_no' => $step['step_no'],
-                        'role_name' => $step['role_name'],
-                        'approver_id' => $step['approver_id'],
-                        'status' => $index === 0 ? 'pending' : 'waiting',
-                    ]);
-                }
-                $this->balanceService->reserve($leaveRequest);
+            $leaveRequest->applicant_signature_path = null;
+            $leaveRequest->applicant_signature_mime = null;
+            $leaveRequest->applicant_signature_size = null;
+            $leaveRequest->status = $representative ? LeaveRequest::STATUS_VERIFIED : LeaveRequest::STATUS_SUBMITTED;
+            $leaveRequest->submitted_at = $submittedAt;
+            $leaveRequest->approved_days = $leaveRequest->requestedTotalDays();
+            $leaveRequest->approver_chain_snapshot = $steps;
+            $leaveRequest->save();
+            $leaveRequest->approvals()->delete();
+            foreach ($steps as $index => $step) {
+                $verified = $representative && $index === 0;
+                $leaveRequest->approvals()->create([
+                    'step_no' => $step['step_no'],
+                    'role_name' => $step['role_name'],
+                    'approver_id' => $step['approver_id'],
+                    'status' => $verified ? 'approved' : ($index === ($representative ? 1 : 0) ? 'pending' : 'waiting'),
+                    'action' => $verified ? 'approved' : null,
+                    'acted_at' => $verified ? $submittedAt : null,
+                    'note' => $verified ? $verificationNote : null,
+                ]);
+            }
+            $this->balanceService->reserve($leaveRequest);
         });
     }
 

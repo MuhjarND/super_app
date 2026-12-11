@@ -5,11 +5,13 @@ namespace Tests\Feature;
 use App\Disposisi;
 use App\Http\Controllers\DisposisiController;
 use App\Jabatan;
+use App\Role;
 use App\Services\ActivityAuditService;
 use App\Services\WhatsAppNotificationService;
 use App\SuratMasuk;
 use App\Unit;
 use App\User;
+use Carbon\Carbon;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -246,5 +248,74 @@ class DisposisiMultiHakimTest extends TestCase
             'ketua' => ['KPTA'],
             'wakil ketua' => ['WKPTA'],
         ];
+    }
+
+    public function test_weekly_reminder_counts_distinct_unresolved_letters_per_recipient(): void
+    {
+        $now = Carbon::parse('2026-12-07 10:00:00', 'Asia/Jayapura');
+        Carbon::setTestNow($now);
+        try {
+            $turtPosition = Jabatan::create(['kode' => 'KASUBAG_TURT', 'nama' => 'Kasubag TURT']);
+            $turt = User::create(['name' => 'Kasubag Uji', 'jabatan_id' => $turtPosition->id]);
+            $officer = User::create(['name' => 'Pejabat Uji']);
+            $operator = User::create(['name' => 'Operator Uji']);
+            $operator->roles()->attach(Role::create(['name' => 'operator_surat_masuk']));
+
+            $createLetter = function ($age, $status) use ($operator, $now) {
+                $letter = SuratMasuk::create([
+                    'nomor_surat' => 'UJI/' . SuratMasuk::count(), 'perihal' => 'Uji pengingat',
+                    'status' => $status, 'created_by' => $operator->id,
+                ]);
+                $letter->forceFill(['created_at' => $now->copy()->subDays($age)])->save();
+
+                return $letter;
+            };
+            $dispose = function (SuratMasuk $letter, User $from, User $to, string $status) {
+                return $letter->disposisis()->create([
+                    'dari_user_id' => $from->id, 'kepada_user_id' => $to->id, 'status' => $status, 'tipe' => 'disposisi',
+                ]);
+            };
+
+            $createLetter(7, 'baru');
+            $createLetter(14, 'baru');
+            $createLetter(15, 'baru');
+            $createLetter(1, 'selesai');
+
+            $recent = $createLetter(2, 'didisposisi');
+            $dispose($recent, $turt, $officer, 'pending');
+            $dispose($recent, $turt, $officer, 'dibaca');
+            $dispose($createLetter(9, 'didisposisi'), $turt, $officer, 'diproses');
+            $dispose($createLetter(15, 'didisposisi'), $turt, $officer, 'pending');
+
+            $forwarded = $createLetter(3, 'didisposisi');
+            $dispose($forwarded, $turt, $officer, 'pending');
+            $dispose($forwarded, $officer, $turt, 'ditindaklanjuti');
+
+            $resolved = $createLetter(4, 'didisposisi');
+            $dispose($resolved, $turt, $officer, 'pending');
+            $dispose($resolved, $turt, $officer, 'ditindaklanjuti');
+
+            $service = $this->partialMock(WhatsAppNotificationService::class);
+            $received = [];
+            $service->shouldReceive('send')->twice()->andReturnUsing(function ($phone, $message, $context) use (&$received) {
+                $received[$context['target_user_id']] = $message;
+                return true;
+            });
+
+            $route = route('surat-masuk.reminders.send');
+            $this->actingAs($officer)->post($route)->assertForbidden();
+            $this->actingAs($operator)->from(route('surat-masuk.index'))->post($route)
+                ->assertRedirect(route('surat-masuk.index'));
+
+            $this->assertEqualsCanonicalizing([$turt->id, $officer->id], array_keys($received));
+            foreach ($received as $message) {
+                $this->assertStringContainsString('7 hari terakhir: 1 surat', $message);
+                $this->assertStringContainsString('7 hari sebelumnya: 1 surat', $message);
+                $this->assertStringContainsString('Total: 2 surat', $message);
+                $this->assertStringNotContainsString('Uji pengingat', $message);
+            }
+        } finally {
+            Carbon::setTestNow();
+        }
     }
 }

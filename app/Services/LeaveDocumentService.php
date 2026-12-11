@@ -296,7 +296,7 @@ class LeaveDocumentService
     {
         $leaveRequest->loadMissing(['user.jabatan', 'leaveType']);
 
-        $isSigned = (bool) $leaveRequest->submitted_at || !in_array($leaveRequest->status, ['draft'], true);
+        $isSigned = $this->hasApplicantSignature($leaveRequest);
 
         return [
             'valid' => $isSigned,
@@ -693,12 +693,17 @@ class LeaveDocumentService
 
     protected function makeApplicantSignatureQr(LeaveRequest $leaveRequest)
     {
-        $isSigned = (bool) $leaveRequest->submitted_at || !in_array($leaveRequest->status, ['draft'], true);
-        if (!$isSigned) {
+        if (!$this->hasApplicantSignature($leaveRequest)) {
             return null;
         }
 
         return $this->qrCodeService->dataUri($this->applicantSignatureVerificationUrl($leaveRequest), 120);
+    }
+
+    private function hasApplicantSignature(LeaveRequest $leaveRequest): bool
+    {
+        return !$leaveRequest->wasSubmittedOnBehalf()
+            && ($leaveRequest->submitted_at || $leaveRequest->status !== LeaveRequest::STATUS_DRAFT);
     }
 
     protected function signatureVerificationUrl(LeaveRequest $leaveRequest, LeaveApproval $approval)

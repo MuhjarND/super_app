@@ -273,6 +273,12 @@
                 <span class="leave-summary-label">Pegawai</span>
                 <div class="leave-summary-value">{{ optional($leaveRequest->user)->name ?: '-' }}</div>
             </div>
+            @if($leaveRequest->wasSubmittedOnBehalf())
+                <div class="leave-summary-item">
+                    <span class="leave-summary-label">Diajukan dan diverifikasi oleh</span>
+                    <div class="leave-summary-value">{{ optional($leaveRequest->creator)->name ?: 'Admin Kepegawaian' }}</div>
+                </div>
+            @endif
             <div class="leave-summary-item">
                 <span class="leave-summary-label">Periode</span>
                 <div class="leave-summary-value">{{ $leaveRequest->period_label }}</div>

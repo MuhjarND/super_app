@@ -190,7 +190,13 @@ body { margin: 0; }
         <tr>
             <td colspan="2" class="signature-cell" style="height:66px;">
                 <div class="signature-inner">
-                    <div style="font-size:7px; margin-bottom:1px;">Hormat Saya,</div>
+                    <div style="font-size:7px; margin-bottom:1px;">
+                        @if($leaveRequest->wasSubmittedOnBehalf())
+                            Diajukan atas nama pemohon oleh {{ optional($leaveRequest->creator)->name ?: 'Admin Kepegawaian' }}
+                        @else
+                            Hormat Saya,
+                        @endif
+                    </div>
                     @if(!empty($formData['pemohonSignature']))<img class="signature-pad-img" src="{{ $formData['pemohonSignature'] }}" alt="QR tanda tangan pemohon">@endif
                     <div class="signature-name">({{ optional($leaveRequest->user)->name ?: '-' }})</div>
                     <div>NIP. {{ optional($leaveRequest->user)->nip ?: '-' }}</div>

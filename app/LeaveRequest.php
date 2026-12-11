@@ -27,6 +27,12 @@ class LeaveRequest extends Model
     public function approvals() { return $this->hasMany(LeaveApproval::class)->orderBy('step_no'); }
     public function audits() { return $this->hasMany(LeaveAuditTrail::class)->orderByDesc('id'); }
     public function creator() { return $this->belongsTo(User::class, 'created_by'); }
+
+    public function wasSubmittedOnBehalf(): bool
+    {
+        return (bool) ($this->approver_chain_snapshot[0]['submitted_on_behalf'] ?? false);
+    }
+
     public function updater() { return $this->belongsTo(User::class, 'updated_by'); }
     public function delegateApproval() { return $this->belongsTo(User::class, 'delegate_approval_id'); }
     public function suratKeluar() { return $this->hasOne(SuratKeluar::class, 'nomor_surat', 'letter_number'); }

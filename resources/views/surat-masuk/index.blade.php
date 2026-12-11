@@ -1163,6 +1163,13 @@
                         'action' => route('surat-masuk.report.pdf'),
                         'title' => 'Cetak Laporan Surat Masuk',
                     ])
+                    @if(auth()->user()->canSendSuratMasukReminders())
+                        <form method="POST" action="{{ route('surat-masuk.reminders.send') }}" class="d-inline-block mb-1"
+                            onsubmit="return confirm('Kirim rekap WhatsApp ke pejabat yang masih memiliki surat tertunda? Rekap dibagi per 7 hari, dari surat yang diinput dalam 14 hari terakhir.');">
+                            @csrf
+                            <button type="submit" class="btn btn-add-surat"><i class="fab fa-whatsapp mr-1" aria-hidden="true"></i> Kirim Pengingat</button>
+                        </form>
+                    @endif
                     @if(auth()->user()->canCreateSuratMasuk())
                         <button class="btn btn-add-surat" data-toggle="modal" data-target="#createModal">
                             <i class="fas fa-plus mr-1"></i> Add Surat Masuk
@@ -1175,6 +1182,11 @@
 @endsection
 
 @section('content')
+    @if($reminderResult = session('surat_reminders'))
+        <div class="alert alert-{{ $reminderResult['warning'] ? 'warning' : 'success' }}" role="status">
+            {{ $reminderResult['message'] }}
+        </div>
+    @endif
     @if($ptaResult = session('pta_announcement_result'))
         <div class="alert alert-{{ $ptaResult['success'] ? 'success' : 'warning' }}" role="status">
             {{ $ptaResult['message'] }}

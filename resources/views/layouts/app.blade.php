@@ -3414,6 +3414,29 @@
                             </li>
                         @endif
 
+                        @if($showDesktopModule('todo_list'))
+                            <li class="nav-section" data-section="todo-list">
+                                <button type="button" class="nav-section-toggle">
+                                    <span>{{ $moduleMenuLabel('todo_list', 'Todo List') }}</span>
+                                    <i class="fas fa-chevron-down section-chevron" aria-hidden="true"></i>
+                                </button>
+                                <ul class="nav nav-pills flex-column nav-section-menu">
+                                    <li class="nav-item nav-item-sub">
+                                        <a href="{{ route('todo-list.index', ['view' => 'list']) }}" class="nav-link {{ request()->routeIs('todo-list.*') && request('view') === 'list' ? 'active' : '' }}">
+                                            <i class="nav-icon fas fa-clipboard-list" aria-hidden="true"></i>
+                                            <p>Daftar Tugas dan PKP</p>
+                                        </a>
+                                    </li>
+                                    <li class="nav-item nav-item-sub">
+                                        <a href="{{ route('todo-list.matrix') }}" class="nav-link {{ request()->routeIs('todo-list.*') && request('view') !== 'list' ? 'active' : '' }}">
+                                            <i class="nav-icon fas fa-table" aria-hidden="true"></i>
+                                            <p>Matriks Bulanan</p>
+                                        </a>
+                                    </li>
+                                </ul>
+                            </li>
+                        @endif
+
                         @if($showDesktopModule('approval') && ($isSidebarSuperAdmin || $sidebarUser->canAccessApprovalCenter()))
                             <li class="nav-section " data-section="approval">
                                 <button type="button" class="nav-section-toggle {{ $sidebarModuleBadge('approval') > 0 ? 'has-alert' : '' }}">

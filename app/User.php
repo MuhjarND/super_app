@@ -1346,6 +1346,11 @@ class User extends Authenticatable
         return $this->isSuperAdmin() || $this->isAdminSurat();
     }
 
+    public function canSendSuratMasukReminders(): bool
+    {
+        return $this->canCreateSuratMasuk() || $this->hasRole('operator_surat_masuk');
+    }
+
     public function canManageInitialSuratMasuk()
     {
         return $this->isSuperAdmin() || $this->hasJabatanKode('KASUBAG_TURT');

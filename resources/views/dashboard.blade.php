@@ -1134,6 +1134,13 @@
                     </a>
                 @endif
 
+                @if($showMobileModule('todo_list'))
+                    <a href="{{ route('mobile.menu.show', 'todo-list') }}" class="mobile-app-tile">
+                        <span class="mobile-app-icon dashboard"><i class="fas fa-clipboard-list" aria-hidden="true"></i></span>
+                        <span class="mobile-app-title">{{ $mobileModuleLabel('todo_list', 'Todo List') }}</span>
+                    </a>
+                @endif
+
                 @if($showMobileModule('approval') && ($dashboardIsSuperAdmin || ($dashboardUser && $dashboardUser->canAccessApprovalCenter())))
                     <a href="{{ route('mobile.menu.show', 'approval') }}" class="mobile-app-tile">
                         @if($mobileBadge('approval') > 0)<span class="mobile-app-badge">{{ $mobileBadge('approval') > 99 ? '99+' : $mobileBadge('approval') }}</span>@endif

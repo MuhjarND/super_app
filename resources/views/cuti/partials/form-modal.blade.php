@@ -1,9 +1,11 @@
 @php
     $isEdit = $mode === 'edit';
-    $modalId = $isEdit ? 'editLeaveRequestModal' : 'createLeaveRequestModal';
-    $formId = $isEdit ? 'editLeaveRequestForm' : 'createLeaveRequestForm';
-    $title = $isEdit ? 'Edit Pengajuan Cuti' : 'Buat Pengajuan Cuti';
+    $isRepresented = $mode === 'represent';
+    $modalId = $mode . 'LeaveRequestModal';
+    $formId = $mode . 'LeaveRequestForm';
+    $title = $isEdit ? 'Edit Pengajuan Cuti' : ($isRepresented ? 'Ajukan Cuti atas Nama Pegawai' : 'Buat Pengajuan Cuti');
     $isSatkerApplicant = auth()->user()->isSatker();
+    $restoreInput = !$isEdit && old('_leave_form_mode', $mode) === $mode;
 @endphp
 
 <div class="modal fade" id="{{ $modalId }}" tabindex="-1" role="dialog" aria-labelledby="{{ $modalId }}Label" aria-hidden="true">
@@ -11,7 +13,7 @@
         <form
             id="{{ $formId }}"
             class="modal-content"
-            action="{{ $isEdit ? '#' : route('cuti.store') }}"
+            action="{{ $isEdit ? '#' : route($isRepresented ? 'cuti.represent.store' : 'cuti.store') }}"
             method="POST"
             enctype="multipart/form-data"
         >
@@ -30,6 +32,29 @@
                 </div>
 
                 <div class="modal-body">
+                    @if($isRepresented)
+                        @if(old('_leave_form_mode') === 'represent' && $errors->any())
+                            <div class="alert alert-danger" role="alert">
+                                <ul class="mb-0 pl-3">
+                                    @foreach($errors->all() as $error)
+                                        <li>{{ $error }}</li>
+                                    @endforeach
+                                </ul>
+                            </div>
+                        @endif
+                        <div class="form-group">
+                            <label for="representedLeaveEmployee">Pegawai yang Diwakili</label>
+                            <select name="employee_id" id="representedLeaveEmployee" class="form-control" required>
+                                <option value="">Pilih pegawai</option>
+                                @foreach($representedEmployees as $employee)
+                                    <option value="{{ $employee->id }}" {{ (string) old('employee_id') === (string) $employee->id ? 'selected' : '' }}>
+                                        {{ $employee->name }}{{ $employee->nip ? ' · ' . $employee->nip : '' }}
+                                    </option>
+                                @endforeach
+                            </select>
+                            <small class="form-text text-muted">Dengan mengajukan cuti ini, Anda memverifikasi pengajuan dan lampirannya. Pengajuan diteruskan ke atasan langsung pegawai.</small>
+                        </div>
+                    @endif
                     @if($isSatkerApplicant)
                         <div class="form-group">
                             <label>Nomor Surat Satuan Kerja <span class="text-danger">*</span></label>
@@ -37,7 +62,7 @@
                                 type="text"
                                 name="letter_number"
                                 class="form-control"
-                                value="{{ !$isEdit ? old('letter_number') : '' }}"
+                                value="{{ $restoreInput ? old('letter_number') : '' }}"
                                 placeholder="xxx/KPA/Wxx-xx/KP5.3/xx/xxxx"
                                 maxlength="150"
                                 autocomplete="off"
@@ -56,7 +81,7 @@
                         <select name="leave_type_id" class="form-control" required>
                             <option value="">-- Pilih --</option>
                             @foreach($leaveTypes as $leaveType)
-                                <option value="{{ $leaveType->id }}" {{ !$isEdit && (string) old('leave_type_id') === (string) $leaveType->id ? 'selected' : '' }}>
+                                <option value="{{ $leaveType->id }}" {{ $restoreInput && (string) old('leave_type_id') === (string) $leaveType->id ? 'selected' : '' }}>
                                     {{ $leaveType->name }}
                                 </option>
                             @endforeach
@@ -66,34 +91,34 @@
                     <div class="form-row">
                         <div class="form-group col-md-3">
                             <label>Tanggal Mulai</label>
-                            <input type="date" name="start_date" class="form-control" value="{{ !$isEdit ? old('start_date') : '' }}" required>
+                            <input type="date" name="start_date" class="form-control" value="{{ $restoreInput ? old('start_date') : '' }}" required>
                         </div>
                         <div class="form-group col-md-3">
                             <label>Tanggal Selesai</label>
-                            <input type="date" name="end_date" class="form-control" value="{{ !$isEdit ? old('end_date') : '' }}" required>
+                            <input type="date" name="end_date" class="form-control" value="{{ $restoreInput ? old('end_date') : '' }}" required>
                         </div>
                     </div>
 
                     <div class="form-group">
                         <label>Tujuan / Pokok Permohonan</label>
-                        <input type="text" name="purpose" class="form-control" value="{{ !$isEdit ? old('purpose') : '' }}" required>
+                        <input type="text" name="purpose" class="form-control" value="{{ $restoreInput ? old('purpose') : '' }}" required>
                     </div>
 
                     <div class="form-group">
                         <label>Alamat Selama Menjalankan Cuti</label>
-                        <input type="text" name="leave_address" class="form-control" value="{{ !$isEdit ? old('leave_address') : '' }}" required>
+                        <input type="text" name="leave_address" class="form-control" value="{{ $restoreInput ? old('leave_address') : '' }}" required>
                     </div>
 
                     <div class="form-row">
                         <div class="form-group col-md-4">
                             <div class="form-check mt-md-4 pt-md-2">
-                                <input type="checkbox" name="is_abroad" value="1" class="form-check-input" id="{{ $modalId }}IsAbroad" {{ !$isEdit && old('is_abroad') ? 'checked' : '' }} data-leave-abroad-toggle>
+                                <input type="checkbox" name="is_abroad" value="1" class="form-check-input" id="{{ $modalId }}IsAbroad" {{ $restoreInput && old('is_abroad') ? 'checked' : '' }} data-leave-abroad-toggle>
                                 <label class="form-check-label" for="{{ $modalId }}IsAbroad">Cuti dijalankan di luar negeri</label>
                             </div>
                         </div>
                         <div class="form-group col-md-8" data-leave-abroad-country>
                             <label>Negara Tujuan</label>
-                            <input type="text" name="abroad_country" class="form-control" value="{{ !$isEdit ? old('abroad_country') : '' }}" placeholder="Contoh: Malaysia">
+                            <input type="text" name="abroad_country" class="form-control" value="{{ $restoreInput ? old('abroad_country') : '' }}" placeholder="Contoh: Malaysia">
                             <small class="text-muted">Sesuai SE Sekma, cuti luar negeri diajukan paling lambat 1 bulan sebelum pelaksanaan.</small>
                         </div>
                     </div>
@@ -102,7 +127,7 @@
                         <div class="form-check">
                             <input type="checkbox" name="travel_leave_requested" value="1"
                                 class="form-check-input" id="{{ $modalId }}TravelLeave"
-                                {{ !$isEdit && old('travel_leave_requested') ? 'checked' : '' }}
+                                {{ $restoreInput && old('travel_leave_requested') ? 'checked' : '' }}
                                 data-leave-travel-toggle>
                             <label class="form-check-label" for="{{ $modalId }}TravelLeave">Ajukan cuti perjalanan</label>
                         </div>
@@ -111,7 +136,7 @@
                     <div class="form-group d-none" data-leave-travel-days>
                         <label>Jumlah Hari Cuti Perjalanan <span class="text-danger">*</span></label>
                         <input type="number" name="travel_leave_days" class="form-control" min="1" max="365"
-                            value="{{ !$isEdit ? old('travel_leave_days', 1) : '' }}"
+                            value="{{ $restoreInput ? old('travel_leave_days', 1) : '' }}"
                             data-leave-travel-days-input>
                     </div>
 
@@ -138,7 +163,7 @@
 
                 <div class="modal-footer">
                     <button type="button" class="btn btn-outline-secondary btn-sm" data-dismiss="modal">Tutup</button>
-                    <button type="submit" class="btn btn-primary btn-sm">Simpan Draft</button>
+                    <button type="submit" class="btn btn-primary btn-sm">{{ $isRepresented ? 'Ajukan dan Verifikasi' : 'Simpan Draft' }}</button>
                 </div>
         </form>
     </div>

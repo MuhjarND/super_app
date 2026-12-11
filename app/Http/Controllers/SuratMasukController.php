@@ -14,6 +14,7 @@ use App\Services\DocumentPreviewService;
 use App\Services\PtaAnnouncementClient;
 use App\Support\DocumentFilename;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
@@ -178,6 +179,78 @@ class SuratMasukController extends Controller
         // URL cetak riwayat lama tetap diarahkan ke lembar disposisi A4 agar
         // bookmark dan halaman yang masih tersimpan di cache tidak mencetak format lama.
         return redirect()->route('disposisi.print', $latestDisposisi);
+    }
+
+    public function sendReminders()
+    {
+        abort_unless(auth()->user()->canSendSuratMasukReminders(), 403);
+
+        $now = now('Asia/Jayapura');
+        $previousWeek = $now->copy()->subDays(7);
+        $letters = SuratMasuk::whereIn('status', ['baru', 'didisposisi'])
+            ->whereBetween('created_at', [$now->copy()->subDays(14), $now])
+            ->with(['disposisis' => function ($query) {
+                $query->latest('created_at')->latest('id');
+            }])->get();
+
+        $officers = User::active()->with('jabatan', 'activeJabatanDelegations.jabatan')
+            ->orderBy('id')->get()->filter->canLogin()->keyBy('id');
+        $turtIds = $officers->filter->isKasubagTurt()->pluck('id');
+        $counts = [];
+        foreach ($letters as $letter) {
+            $recipients = $letter->status === 'baru'
+                ? $turtIds
+                : $this->pendingDispositionRecipients($letter, $officers);
+            $week = $letter->created_at->lt($previousWeek) ? 'previous' : 'recent';
+
+            foreach ($recipients as $id) {
+                $counts[$id][$week] = ($counts[$id][$week] ?? 0) + 1;
+            }
+        }
+
+        $sent = 0;
+        $failed = 0;
+        foreach ($counts as $id => $weeks) {
+            if ($this->waService->notifySuratMasukWeeklyReminder($officers[$id], $weeks['recent'] ?? 0, $weeks['previous'] ?? 0)) {
+                $sent++;
+            } else {
+                $failed++;
+            }
+        }
+
+        $message = $counts
+            ? "Pengingat WhatsApp berhasil untuk {$sent} pejabat. Belum terkirim untuk {$failed} pejabat."
+            : 'Tidak ada surat tertunda dengan pejabat penerima aktif pada periode 14 hari terakhir.';
+
+        return back()->with('surat_reminders', ['message' => $message, 'warning' => $failed > 0]);
+    }
+
+    private function pendingDispositionRecipients(SuratMasuk $letter, Collection $officers): Collection
+    {
+        $seen = [];
+        $forwardedBy = [];
+        $recipients = collect();
+
+        // Newest first so a resolved or forwarded assignment supersedes old work.
+        foreach ($letter->disposisis as $disposition) {
+            $recipient = $officers->get($disposition->kepada_user_id);
+            if (!$recipient && $disposition->kepada_jabatan_id) {
+                $recipient = $officers->first(function (User $officer) use ($disposition) {
+                    return in_array((int) $disposition->kepada_jabatan_id, array_map('intval', $officer->effectiveJabatanIds()), true);
+                });
+            }
+
+            if ($recipient && !isset($seen[$recipient->id])) {
+                $seen[$recipient->id] = true;
+                if (!isset($forwardedBy[$recipient->id]) && in_array($disposition->status, ['pending', 'dibaca', 'diproses'], true)) {
+                    $recipients->push($recipient->id);
+                }
+            }
+
+            $forwardedBy[$disposition->dari_user_id] = true;
+        }
+
+        return $recipients;
     }
 
     protected function applyDelegationScopeFilter($query, User $user, $scope)

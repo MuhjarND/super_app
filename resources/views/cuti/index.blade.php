@@ -298,9 +298,16 @@
         <h3 class="mb-1">Pengajuan Cuti</h3>
         <p class="text-muted mb-0">Daftar pengajuan cuti pegawai yang Anda buat.</p>
     </div>
-    <button type="button" class="btn app-create-btn" data-toggle="modal" data-target="#createLeaveRequestModal">
-        <i class="fas fa-plus"></i> Buat Pengajuan
-    </button>
+    <div class="d-flex flex-wrap justify-content-end" style="gap:8px;">
+        @if($representedEmployees !== null)
+            <button type="button" class="btn btn-primary" data-toggle="modal" data-target="#representLeaveRequestModal">
+                <i class="fas fa-user-plus" aria-hidden="true"></i> Ajukan atas Nama Pegawai
+            </button>
+        @endif
+        <button type="button" class="btn app-create-btn" data-toggle="modal" data-target="#createLeaveRequestModal">
+            <i class="fas fa-plus"></i> Buat Pengajuan
+        </button>
+    </div>
 </div>
 
 <section class="leave-balance-section">
@@ -515,6 +522,9 @@
 
 @include('cuti.partials.form-modal', ['mode' => 'create', 'leaveTypes' => $leaveTypes])
 @include('cuti.partials.form-modal', ['mode' => 'edit', 'leaveTypes' => $leaveTypes])
+@if($representedEmployees !== null)
+    @include('cuti.partials.form-modal', ['mode' => 'represent', 'leaveTypes' => $leaveTypes])
+@endif
 
 <div class="modal fade" id="leaveApprovalStatusModal" tabindex="-1" role="dialog" aria-labelledby="leaveApprovalStatusModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-scrollable" role="document">
@@ -751,6 +761,8 @@
             toggleAbroadFields($('#createLeaveRequestForm'));
             toggleTravelLeaveFields($('#createLeaveRequestForm'));
             $('#createLeaveRequestModal').modal('show');
+        } else if (queryOpen === 'represent' || (oldMode === 'represent' && {{ $errors->any() ? 'true' : 'false' }})) {
+            $('#representLeaveRequestModal').modal('show');
         } else if (queryEdit) {
             var queryData = getRowDataById(queryEdit);
             if (queryData) {
@@ -759,10 +771,8 @@
             }
         }
 
-        toggleAbroadFields($('#createLeaveRequestForm'));
-        toggleAbroadFields($('#editLeaveRequestForm'));
-        toggleTravelLeaveFields($('#createLeaveRequestForm'));
-        toggleTravelLeaveFields($('#editLeaveRequestForm'));
+        toggleAbroadFields();
+        toggleTravelLeaveFields();
         updateSatkerLetterPreview($('#createLeaveRequestForm'));
         updateSatkerLetterPreview($('#editLeaveRequestForm'));
     })();

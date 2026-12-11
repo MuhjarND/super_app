@@ -345,13 +345,33 @@ class WhatsAppNotificationService
         ]);
     }
 
+    public function notifySuratMasukWeeklyReminder(User $officer, int $recentCount, int $previousCount): bool
+    {
+        return $this->send($officer->no_hp, $this->wrap([
+            'Pengingat tindak lanjut Surat Masuk',
+            'Jumlah surat yang belum didisposisi atau ditindaklanjuti:',
+            '7 hari terakhir: ' . $recentCount . ' surat',
+            '7 hari sebelumnya: ' . $previousCount . ' surat',
+            'Total: ' . ($recentCount + $previousCount) . ' surat',
+            '',
+            'Silakan periksa daftar Surat Masuk di PAPEDA.',
+        ]), [
+            'module' => 'persuratan',
+            'event' => 'surat_masuk_weekly_reminder',
+            'target_user_id' => $officer->id,
+            'target_name' => $officer->name,
+        ]);
+    }
+
     public function notifyLeaveRequestSubmitted(LeaveRequest $leaveRequest, User $targetUser)
     {
         $leaveRequest->loadMissing(['leaveType', 'user']);
 
         $message = $this->wrap([
             'Yth. Bapak/Ibu,',
-            'Dengan hormat, pengajuan cuti Bapak/Ibu telah berhasil diajukan dan saat ini menunggu verifikasi Admin Kepegawaian.',
+            $leaveRequest->wasSubmittedOnBehalf()
+                ? 'Dengan hormat, cuti diajukan atas nama Bapak/Ibu dan telah diverifikasi Admin Kepegawaian. Pengajuan sedang menunggu persetujuan atasan langsung.'
+                : 'Dengan hormat, pengajuan cuti Bapak/Ibu telah berhasil diajukan dan saat ini menunggu verifikasi Admin Kepegawaian.',
             '',
             'Nomor Pengajuan: ' . ($leaveRequest->request_number ?: $leaveRequest->display_number),
             'Jenis Cuti: ' . optional($leaveRequest->leaveType)->name,

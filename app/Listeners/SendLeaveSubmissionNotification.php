@@ -24,7 +24,9 @@ class SendLeaveSubmissionNotification
 
         if ($requester) {
             $title = 'Pengajuan cuti berhasil diajukan';
-            $message = 'Pengajuan cuti Bapak/Ibu telah diterima sistem dan sedang menunggu verifikasi Admin Kepegawaian.';
+            $message = $leaveRequest->wasSubmittedOnBehalf()
+                ? 'Cuti diajukan atas nama Bapak/Ibu dan telah diverifikasi Admin Kepegawaian. Pengajuan sedang menunggu persetujuan atasan langsung.'
+                : 'Pengajuan cuti Bapak/Ibu telah diterima sistem dan sedang menunggu verifikasi Admin Kepegawaian.';
 
             try {
                 $requester->notify(new LeaveWorkflowNotification(

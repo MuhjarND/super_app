@@ -66,6 +66,9 @@ Route::middleware(['auth'])->group(function () {
     Route::get('/kalender-terpadu/events', 'IntegratedCalendarController@events')->name('calendar.integrated.events');
     Route::put('/kalender-terpadu/publikasi', 'IntegratedCalendarController@publish')->name('calendar.integrated.publish');
     Route::put('/kalender-terpadu/publikasi-massal', 'IntegratedCalendarController@publishBulk')->name('calendar.integrated.publish-bulk');
+    Route::get('/todo-list/matriks', 'TodoTaskController@matrix')->name('todo-list.matrix');
+    Route::get('/todo-list/pkp', 'TodoTaskController@printPkp')->name('todo-list.pkp');
+    Route::resource('todo-list', 'TodoTaskController')->parameters(['todo-list' => 'id'])->except('show');
     Route::prefix('persediaan')->name('persediaan.')->group(function () {
         Route::get('/', function () {
             abort_unless(auth()->user()->canAccessSupplyModule(), 403);
@@ -98,6 +101,7 @@ Route::middleware(['auth'])->group(function () {
     Route::get('/surat-masuk', 'SuratMasukController@index')->name('surat-masuk.index');
     Route::get('/surat-masuk/laporan/pdf', 'PersuratanReportController@incoming')->name('surat-masuk.report.pdf');
     Route::post('/surat-masuk', 'SuratMasukController@store')->name('surat-masuk.store');
+    Route::post('/surat-masuk/pengingat', 'SuratMasukController@sendReminders')->name('surat-masuk.reminders.send');
     Route::get('/surat-masuk/{suratMasuk}/riwayat-disposisi/cetak', 'SuratMasukController@printDispositionHistory')->name('surat-masuk.disposition-history.print');
     Route::get('/surat-masuk/{suratMasuk}', 'SuratMasukController@show')->name('surat-masuk.show');
     Route::put('/surat-masuk/{suratMasuk}', 'SuratMasukController@update')->name('surat-masuk.update');
@@ -174,6 +178,7 @@ Route::middleware(['auth'])->group(function () {
         Route::get('/', 'LeaveRequestController@index')->name('index');
         Route::get('/create', 'LeaveRequestController@create')->name('create');
         Route::post('/', 'LeaveRequestController@store')->name('store');
+        Route::post('/atas-nama', 'LeaveRequestController@store')->name('represent.store');
 
         Route::prefix('master')->name('master.')->group(function () {
             Route::get('/jenis-cuti', 'LeaveTypeManagementController@index')->name('types.index');

@@ -12,6 +12,11 @@
 <div class="d-flex justify-content-between align-items-center mb-3">
     <div><h3 class="mb-1">Laporan Pengajuan Cuti</h3><p class="text-muted mb-0">Rekap pengajuan, approval, dan status dokumen final cuti.</p></div>
     <div class="app-action-group">
+        @can('submitOnBehalf', \App\LeaveRequest::class)
+            <a href="{{ route('cuti.index', ['open' => 'represent']) }}" class="btn btn-primary btn-sm">
+                <i class="fas fa-user-plus" aria-hidden="true"></i> Ajukan atas Nama Pegawai
+            </a>
+        @endcan
         <a href="{{ route('cuti.reports.pdf', request()->query()) }}" class="app-icon-btn pdf"><i class="fas fa-file-pdf"></i></a>
         <a href="{{ route('cuti.reports.excel', request()->query()) }}" class="app-icon-btn download"><i class="fas fa-file-excel"></i></a>
     </div>

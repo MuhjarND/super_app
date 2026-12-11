@@ -91,6 +91,16 @@ class MobileModuleMenuController extends Controller
                     ? [$this->item('Kalender Terpadu', route('calendar.integrated.index'), 'far fa-calendar-alt', 'blue')]
                     : [],
             ],
+            'todo-list' => [
+                'title' => 'Todo List',
+                'subtitle' => 'Kelola tugas, rencana kerja, dan PKP bulanan.',
+                'icon' => 'fas fa-clipboard-list',
+                'tone' => 'indigo',
+                'items' => [
+                    $this->item('Daftar Tugas dan PKP', route('todo-list.index', ['view' => 'list']), 'fas fa-clipboard-list', 'indigo'),
+                    $this->item('Matriks Bulanan', route('todo-list.matrix'), 'fas fa-table', 'teal'),
+                ],
+            ],
             'approval' => [
                 'title' => 'Approval',
                 'subtitle' => 'Daftar approval dan riwayat keputusan.',
