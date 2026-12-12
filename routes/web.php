@@ -37,6 +37,10 @@ Route::get('/s/{token}', 'PublicDocumentShareController@show')
     ->where('token', '[A-Za-z0-9_-]{23}')
     ->middleware('throttle:60,1')
     ->name('document-share.open');
+Route::get('/l/{alias}', 'ShortLinkController@open')
+    ->where('alias', '[A-Za-z0-9][A-Za-z0-9_-]{0,63}')
+    ->middleware('throttle:60,1')
+    ->name('short-links.legacy');
 Route::get('/surat-keluar/{suratKeluar}/file', 'SuratKeluarController@viewFile')->name('surat-keluar.file');
 
 // Authenticated routes
@@ -67,8 +71,14 @@ Route::middleware(['auth'])->group(function () {
     Route::put('/kalender-terpadu/publikasi', 'IntegratedCalendarController@publish')->name('calendar.integrated.publish');
     Route::put('/kalender-terpadu/publikasi-massal', 'IntegratedCalendarController@publishBulk')->name('calendar.integrated.publish-bulk');
     Route::get('/todo-list/matriks', 'TodoTaskController@matrix')->name('todo-list.matrix');
+    Route::get('/todo-list/desktop', 'TodoTaskController@desktop')->name('todo-list.desktop');
+    Route::get('/todo-list/desktop/pintasan', 'TodoTaskController@desktopShortcut')->name('todo-list.desktop-shortcut');
     Route::get('/todo-list/pkp', 'TodoTaskController@printPkp')->name('todo-list.pkp');
     Route::resource('todo-list', 'TodoTaskController')->parameters(['todo-list' => 'id'])->except('show');
+    Route::get('/shorten-link', 'ShortLinkController@index')->name('short-links.index');
+    Route::post('/shorten-link', 'ShortLinkController@store')->name('short-links.store');
+    Route::get('/shorten-link/{id}/edit', 'ShortLinkController@edit')->where('id', '[0-9]+')->name('short-links.edit');
+    Route::put('/shorten-link/{id}', 'ShortLinkController@update')->where('id', '[0-9]+')->name('short-links.update');
     Route::prefix('persediaan')->name('persediaan.')->group(function () {
         Route::get('/', function () {
             abort_unless(auth()->user()->canAccessSupplyModule(), 403);
@@ -488,4 +498,10 @@ Route::middleware(['auth'])->group(function () {
         Route::get('/qrcode/print', 'PersediaanQrController@print')->name('qrcode.print');
     });
 });
+
+Route::get('/{alias}', 'ShortLinkController@open')
+    ->where('alias', '[A-Za-z0-9][A-Za-z0-9_-]{0,63}')
+    ->middleware('throttle:60,1')
+    ->fallback()
+    ->name('short-links.open');
 

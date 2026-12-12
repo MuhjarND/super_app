@@ -61,4 +61,10 @@ return [
         'private_key' => env('WEBPUSH_VAPID_PRIVATE_KEY'),
     ],
 
+    'todo_drive' => [
+        'client_id' => env('TODO_DRIVE_CLIENT_ID'),
+        'api_key' => env('TODO_DRIVE_API_KEY'),
+        'project_number' => env('TODO_DRIVE_PROJECT_NUMBER'),
+    ],
+
 ];

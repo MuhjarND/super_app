@@ -1141,6 +1141,13 @@
                     </a>
                 @endif
 
+                @if($showMobileModule('short_links'))
+                    <a href="{{ route('short-links.index') }}" class="mobile-app-tile">
+                        <span class="mobile-app-icon calendar"><i class="fas fa-link" aria-hidden="true"></i></span>
+                        <span class="mobile-app-title">{{ $mobileModuleLabel('short_links', 'Shorten Link') }}</span>
+                    </a>
+                @endif
+
                 @if($showMobileModule('approval') && ($dashboardIsSuperAdmin || ($dashboardUser && $dashboardUser->canAccessApprovalCenter())))
                     <a href="{{ route('mobile.menu.show', 'approval') }}" class="mobile-app-tile">
                         @if($mobileBadge('approval') > 0)<span class="mobile-app-badge">{{ $mobileBadge('approval') > 99 ? '99+' : $mobileBadge('approval') }}</span>@endif

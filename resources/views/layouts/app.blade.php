@@ -3437,6 +3437,15 @@
                             </li>
                         @endif
 
+                        @if($showDesktopModule('short_links'))
+                            <li class="nav-item">
+                                <a href="{{ route('short-links.index') }}" class="nav-link {{ request()->routeIs('short-links.*') ? 'active' : '' }}">
+                                    <i class="nav-icon fas fa-link" aria-hidden="true"></i>
+                                    <p>{{ $moduleMenuLabel('short_links', 'Shorten Link') }}</p>
+                                </a>
+                            </li>
+                        @endif
+
                         @if($showDesktopModule('approval') && ($isSidebarSuperAdmin || $sidebarUser->canAccessApprovalCenter()))
                             <li class="nav-section " data-section="approval">
                                 <button type="button" class="nav-section-toggle {{ $sidebarModuleBadge('approval') > 0 ? 'has-alert' : '' }}">

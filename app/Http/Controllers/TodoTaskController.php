@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Rules\GoogleDriveUrl;
 use App\TodoTask;
 use App\TodoRhk;
 use App\Services\TodoPkpWorkbook;
@@ -33,6 +34,27 @@ class TodoTaskController extends Controller
         return $this->board($request, $this->period($request));
     }
 
+    public function desktop(Request $request)
+    {
+        $period = $this->period($request);
+        $months = $this->monthRange($request, 3);
+        $monthKey = $period->format('Y-m');
+        $desktopDisplay = true;
+        $widget = $request->boolean('widget');
+
+        return response()->view('todo-list.desktop', compact('period', 'months', 'monthKey', 'desktopDisplay', 'widget')
+            + $this->matrixData($period, $months), 200, ['Cache-Control' => 'private, no-store']);
+    }
+
+    public function desktopShortcut()
+    {
+        return response("[InternetShortcut]\r\nURL=" . route('todo-list.desktop') . "\r\n", 200, [
+            'Content-Type' => 'application/octet-stream',
+            'Content-Disposition' => 'attachment; filename="Matriks Tugas PAPEDA.url"',
+            'Cache-Control' => 'private, no-store',
+        ]);
+    }
+
     private function board(Request $request, Carbon $period, ?TodoTask $panelTask = null)
     {
         $context = $this->boardContext($request, $period);
@@ -44,10 +66,27 @@ class TodoTaskController extends Controller
         $inProgress = $monthlyTasks->where('status', 'in_progress')->count();
         $urgent = $monthlyTasks->where('priority', 'urgent')->where('status', '!=', 'done')->take(3);
         $tasks = $showList ? $this->tasksInMonths($period)->paginate(25)->appends($context) : null;
+        $matrix = $showList ? ['columns' => collect(), 'rows' => collect()] : $this->matrixData($period, $months);
+
+        $rhks = $panelTask ? $this->rhks() : collect();
+        $panelLinks = [
+            'anchor' => $context['month'],
+            'months' => $context['months'],
+            'view' => $context['view'] ?? null,
+        ];
+
+        return view('todo-list.index', compact(
+            'period', 'months', 'tasks', 'showList', 'monthlyTasks',
+            'done', 'inProgress', 'urgent', 'panelTask', 'rhks', 'context', 'panelLinks'
+        ) + $matrix);
+    }
+
+    private function matrixData(Carbon $period, int $months): array
+    {
         $columns = collect(range(0, $months - 1))->map(function ($offset) use ($period) {
             return $period->copy()->addMonths($offset);
         });
-        $rows = $showList ? collect() : $this->tasksInMonths($period, $months)
+        $rows = $this->tasksInMonths($period, $months)
             ->get()
             ->groupBy(function (TodoTask $task) {
                 return $task->indicator ?: 'Tugas umum';
@@ -60,17 +99,7 @@ class TodoTaskController extends Controller
                 });
             });
 
-        $rhks = $panelTask ? $this->rhks() : collect();
-        $panelLinks = [
-            'anchor' => $context['month'],
-            'months' => $context['months'],
-            'view' => $context['view'] ?? null,
-        ];
-
-        return view('todo-list.index', compact(
-            'period', 'months', 'columns', 'rows', 'tasks', 'showList', 'monthlyTasks',
-            'done', 'inProgress', 'urgent', 'panelTask', 'rhks', 'context', 'panelLinks'
-        ));
+        return compact('columns', 'rows');
     }
 
     public function create(Request $request)
@@ -168,6 +197,10 @@ class TodoTaskController extends Controller
                 }
             }
 
+            if ($rhk && array_key_exists('rhk_drive_folder_url', $data) && ($choice !== 'new' || $data['rhk_drive_folder_url'] !== null)) {
+                $rhk->update(['drive_folder_url' => $data['rhk_drive_folder_url']]);
+            }
+
             $task->fill($data);
             $task->rhk()->associate($rhk);
             $task->indicator = $rhk ? $rhk->name : '';
@@ -201,10 +234,9 @@ class TodoTaskController extends Controller
     private function boardContext(Request $request, Carbon $period): array
     {
         $anchor = $request->input('anchor');
-        $months = $request->input('months');
         $parameters = [
             'month' => is_string($anchor) && preg_match('/^\d{4}-(0[1-9]|1[0-2])$/D', $anchor) ? $anchor : $period->format('Y-m'),
-            'months' => in_array($months, [3, 6, 12, '3', '6', '12'], true) ? (int) $months : 6,
+            'months' => $this->monthRange($request),
         ];
         if ($request->input('view') === 'list') {
             $parameters['view'] = 'list';
@@ -213,14 +245,21 @@ class TodoTaskController extends Controller
         return $parameters;
     }
 
+    private function monthRange(Request $request, int $default = 6): int
+    {
+        $months = $request->input('months');
+        return in_array($months, [3, 6, 12, '3', '6', '12'], true) ? (int) $months : $default;
+    }
+
     private function validateTask(Request $request): array
     {
         $quantity = 'regex:/^\d{1,10}(\.\d{1,2})?$/';
         $quality = 'regex:/^\d{1,3}(\.\d{1,2})?$/';
         $data = $request->validate([
             'month' => 'required|date_format:Y-m',
-            'rhk_id' => ['nullable', 'regex:/^(?:new|[1-9][0-9]*)$/'],
+            'rhk_id' => ['nullable', 'required_with:rhk_drive_folder_url', 'regex:/^(?:new|[1-9][0-9]*)$/'],
             'rhk_name' => 'nullable|required_if:rhk_id,new|string|max:255',
+            'rhk_drive_folder_url' => ['bail', 'nullable', 'string', 'max:2048', new GoogleDriveUrl(true)],
             'priority' => ['required', Rule::in(array_keys(TodoTask::PRIORITIES))],
             'title' => 'required|string|max:500',
             'unit' => 'required|string|max:50',
@@ -235,6 +274,7 @@ class TodoTaskController extends Controller
         ], [
             'month.date_format' => 'Pilih bulan kerja yang valid.',
             'rhk_id.regex' => 'Pilih RHK yang valid.',
+            'rhk_id.required_with' => 'Pilih RHK untuk menyimpan tautan folder eviden.',
             'rhk_name.required_if' => 'Isi nama RHK baru.',
             'actual_quantity.required_if' => 'Isi jumlah realisasi untuk tugas yang selesai.',
             'actual_quantity.required_with' => 'Isi jumlah realisasi jika nilai mutu realisasi diisi.',
@@ -243,6 +283,7 @@ class TodoTaskController extends Controller
             'unit' => 'satuan', 'target_quantity' => 'jumlah target', 'target_quality' => 'mutu target',
             'target_credit' => 'angka kredit target', 'actual_quantity' => 'jumlah realisasi',
             'actual_quality' => 'mutu realisasi', 'actual_credit' => 'angka kredit realisasi', 'notes' => 'catatan',
+            'rhk_drive_folder_url' => 'tautan folder eviden RHK',
         ]);
         $data['period'] = $data['month'] . '-01';
         unset($data['month']);

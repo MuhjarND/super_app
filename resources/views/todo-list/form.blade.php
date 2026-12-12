@@ -2,6 +2,9 @@
     $month = $task->period->format('Y-m');
     $selectedYear = substr((string) old('month', $month), 0, 4);
     $selectedRhk = (string) old('rhk_id', $task->todo_rhk_id);
+    $selectedFolder = old('rhk_drive_folder_url', optional($rhks->firstWhere('id', $selectedRhk))->drive_folder_url);
+    $selectedFolder = is_string($selectedFolder) ? $selectedFolder : '';
+    $savedFolder = optional($rhks->firstWhere('id', $task->todo_rhk_id))->drive_folder_url;
 @endphp
 
 <div class="modal-content" data-todo-task-form>
@@ -54,7 +57,7 @@
                         <option value="">Tanpa RHK (tugas umum)</option>
                         <option value="new" {{ $selectedRhk === 'new' ? 'selected' : '' }}>Tambah RHK baru</option>
                         @foreach($rhks as $rhk)
-                            <option value="{{ $rhk->id }}" data-year="{{ $rhk->year }}" {{ $selectedRhk === (string) $rhk->id ? 'selected' : '' }} {{ (string) $rhk->year !== $selectedYear ? 'hidden disabled' : '' }}>{{ $rhk->name }}</option>
+                            <option value="{{ $rhk->id }}" data-year="{{ $rhk->year }}" data-drive-folder="{{ $rhk->drive_folder_url }}" {{ $selectedRhk === (string) $rhk->id ? 'selected' : '' }} {{ (string) $rhk->year !== $selectedYear ? 'hidden disabled' : '' }}>{{ $rhk->name }}</option>
                         @endforeach
                     </select>
                     <div class="input-group-append">
@@ -65,6 +68,14 @@
                 <div id="taskRhkFields" class="mt-2" {{ $selectedRhk !== 'new' ? 'hidden' : '' }}>
                     <label for="taskRhkName">RHK baru</label>
                     <input id="taskRhkName" name="rhk_name" class="form-control" maxlength="255" value="{{ old('rhk_name') }}">
+                </div>
+                <div id="taskRhkFolderFields" class="mt-3" {{ $selectedRhk === '' ? 'hidden' : '' }}>
+                    <label for="taskRhkDriveFolder">Tautan folder eviden RHK <small class="text-muted">(opsional)</small></label>
+                    <input id="taskRhkDriveFolder" class="form-control @error('rhk_drive_folder_url') is-invalid @enderror" type="url"
+                        name="rhk_drive_folder_url" value="{{ $selectedFolder }}" maxlength="2048"
+                        placeholder="https://drive.google.com/drive/folders/..." aria-describedby="taskRhkDriveHelp"
+                        {{ $selectedRhk === '' ? 'disabled' : '' }}>
+                    <small id="taskRhkDriveHelp" class="form-text text-muted">Folder ini dipakai bersama oleh semua tugas dalam RHK ini.</small>
                 </div>
             </div>
             <div class="form-group">
@@ -99,6 +110,34 @@
                     </div>
                 </fieldset>
             @endforeach
+
+            <fieldset class="todo-form-section">
+                <legend class="w-auto h6 px-2 mb-0">Eviden tugas</legend>
+                <p class="small text-muted mb-2" id="taskEvidenceSaveHint">Pilih RHK, isi tautan folder, lalu simpan dan buka kembali tugas untuk mengunggah eviden.</p>
+                @if($task->exists && $savedFolder)
+                    <div id="taskEvidence" hidden data-rhk="{{ $task->todo_rhk_id }}" data-folder="{{ $savedFolder }}"
+                        data-task-key="{{ hash('sha256', config('app.url') . '|' . $task->id . '|' . $task->created_at) }}">
+                        <p class="small mb-2">
+                            <a href="{{ $savedFolder }}" target="_blank" rel="noopener noreferrer">Buka folder RHK<span class="sr-only"> (tab baru)</span></a>
+                        </p>
+                        @if(config('services.todo_drive.client_id') && config('services.todo_drive.api_key') && config('services.todo_drive.project_number'))
+                            <label for="taskEvidenceFile">Pilih berkas eviden</label>
+                            <input id="taskEvidenceFile" type="file" class="form-control-file mb-2">
+                            <button type="button" class="btn todo-primary btn-sm" id="uploadTaskEvidence" disabled>Unggah ke Drive</button>
+                            <button type="button" class="btn todo-light btn-sm" id="loadTaskEvidence">Tampilkan eviden</button>
+                            <p class="small mt-2 mb-1" id="taskEvidenceStatus" role="status"></p>
+                            <ul class="small pl-3 mb-0" id="taskEvidenceFiles"></ul>
+                        @else
+                            <p class="small text-muted mb-0">Unggah langsung tersedia setelah admin mengaktifkan integrasi Google Drive.</p>
+                        @endif
+                    </div>
+                @endif
+                @if($task->drive_url)
+                    <a class="d-inline-block small mt-2" href="{{ $task->drive_url }}" target="_blank" rel="noopener noreferrer">
+                        Buka tautan eviden sebelumnya <i class="fas fa-external-link-alt ml-1" aria-hidden="true"></i><span class="sr-only"> (tab baru)</span>
+                    </a>
+                @endif
+            </fieldset>
 
             <div class="form-group mb-0">
                 <label for="taskNotes">Catatan <small class="text-muted">(opsional)</small></label>

@@ -1,3 +1,7 @@
+@php
+    $desktopDisplay = $desktopDisplay ?? false;
+    $taskTag = $desktopDisplay ? 'div' : 'a';
+@endphp
 <div class="todo-scroll" tabindex="0" role="region" aria-label="Matriks rencana kerja per bulan">
     <table class="todo-timeline">
         <thead>
@@ -7,14 +11,21 @@
                     @php($key = $month->format('Y-m'))
                     <th scope="col" class="{{ $key === $monthKey ? 'todo-active-month' : '' }}">
                         <div class="todo-month-heading">
-                            <a href="{{ route('todo-list.index', ['month' => $key, 'months' => $months, 'view' => 'list']) }}">
-                                <strong>{{ $month->translatedFormat('M') }}</strong>
-                                <small>{{ $month->year }}</small>
-                            </a>
-                            <a class="todo-month-add" href="{{ route('todo-list.create', ['month' => $key] + $panelLinks) }}"
-                                data-todo-panel aria-label="Tambah tugas {{ $month->translatedFormat('F Y') }}" title="Tambah tugas {{ $month->translatedFormat('F Y') }}">
-                                <span aria-hidden="true">+</span>
-                            </a>
+                            @if($desktopDisplay)
+                                <div>
+                                    <strong>{{ $month->translatedFormat('M') }}</strong>
+                                    <small>{{ $month->year }}</small>
+                                </div>
+                            @else
+                                <a href="{{ route('todo-list.index', ['month' => $key, 'months' => $months, 'view' => 'list']) }}">
+                                    <strong>{{ $month->translatedFormat('M') }}</strong>
+                                    <small>{{ $month->year }}</small>
+                                </a>
+                                <a class="todo-month-add" href="{{ route('todo-list.create', ['month' => $key] + $panelLinks) }}"
+                                    data-todo-panel aria-label="Tambah tugas {{ $month->translatedFormat('F Y') }}" title="Tambah tugas {{ $month->translatedFormat('F Y') }}">
+                                    <span aria-hidden="true">+</span>
+                                </a>
+                            @endif
                         </div>
                     </th>
                 @endforeach
@@ -34,15 +45,17 @@
                             <td class="{{ $key === $monthKey ? 'todo-active-month' : '' }}">
                                 @foreach($byMonth->get($key, []) as $task)
                                     @php($style = $task->priority_style)
-                                    <a class="todo-task-bar" style="--task-bg:{{ $style['background'] }};--task-fg:{{ $style['text'] }}"
-                                        href="{{ route('todo-list.edit', ['id' => $task->id] + $panelLinks) }}" data-todo-panel
-                                        aria-label="Edit {{ $task->title }}, {{ $month->translatedFormat('F Y') }}, prioritas {{ $style['label'] }}">
+                                    <{{ $taskTag }} class="todo-task-bar" style="--task-bg:{{ $style['background'] }};--task-fg:{{ $style['text'] }}"
+                                        @unless($desktopDisplay)
+                                            href="{{ route('todo-list.edit', ['id' => $task->id] + $panelLinks) }}" data-todo-panel
+                                            aria-label="Edit {{ $task->title }}, {{ $month->translatedFormat('F Y') }}, prioritas {{ $style['label'] }}"
+                                        @endunless>
                                         <span class="todo-bar-marker" title="{{ $style['label'] }}" aria-hidden="true"></span>
                                         <span class="todo-bar-content">
                                             <strong>@if($task->actual_quantity !== null){{ $task->actual_quantity + 0 }} / @endif{{ $task->target_quantity + 0 }} {{ $task->unit }}</strong>
-                                            <small>{{ $task->status_label }}</small>
+                                            <small>{{ $task->status_label }}@if($desktopDisplay) · {{ $style['label'] }}@endif</small>
                                         </span>
-                                    </a>
+                                    </{{ $taskTag }}>
                                 @endforeach
                             </td>
                         @endforeach

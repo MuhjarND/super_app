@@ -13,6 +13,17 @@
         const rhk = dialog.querySelector('#taskRhk');
         const fields = dialog.querySelector('#taskRhkFields');
         const name = dialog.querySelector('#taskRhkName');
+        const folderFields = dialog.querySelector('#taskRhkFolderFields');
+        const folder = dialog.querySelector('#taskRhkDriveFolder');
+        const evidence = dialog.querySelector('#taskEvidence');
+        const evidenceHint = dialog.querySelector('#taskEvidenceSaveHint');
+        let previousRhk = rhk.value;
+        const savedFolder = () => rhk.selectedOptions[0]?.dataset.driveFolder || '';
+        const updateEvidence = () => {
+            const ready = evidence && evidence.dataset.rhk === rhk.value && evidence.dataset.folder === folder.value.trim();
+            if (evidence) evidence.hidden = !ready;
+            evidenceHint.hidden = Boolean(ready);
+        };
         const update = () => {
             const year = month.value.slice(0, 4);
             for (const option of rhk.querySelectorAll('[data-year]')) {
@@ -22,6 +33,10 @@
             fields.hidden = rhk.value !== 'new';
             name.disabled = fields.hidden;
             name.required = !fields.hidden;
+            folderFields.hidden = folder.disabled = !rhk.value;
+            if (previousRhk !== rhk.value) folder.value = savedFolder();
+            previousRhk = rhk.value;
+            updateEvidence();
         };
         dialog.querySelector('#addTaskRhk').addEventListener('click', () => {
             rhk.value = 'new';
@@ -30,6 +45,16 @@
         });
         month.addEventListener('change', update);
         rhk.addEventListener('change', update);
+        folder.addEventListener('input', updateEvidence);
+        folder.form.addEventListener('submit', event => {
+            if (evidence?.dataset.busy === 'true') {
+                event.preventDefault();
+                return;
+            }
+            // An ordinary task edit must not overwrite a folder changed in another tab.
+            if (rhk.value !== 'new' && folder.value.trim() === savedFolder()) folder.disabled = true;
+        });
+        if (evidence && window.bindTodoDrive) window.bindTodoDrive(evidence);
         update();
         modal.modal('show');
     }
@@ -39,6 +64,10 @@
         const target = error || dialog.querySelector('#taskTitle');
         if (error) error.tabIndex = -1;
         if (target) target.focus();
+    });
+
+    modal.on('hide.bs.modal', event => {
+        if (dialog.querySelector('#taskEvidence[data-busy="true"]')) event.preventDefault();
     });
 
     modal.on('hidden.bs.modal', () => {

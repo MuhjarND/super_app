@@ -3,7 +3,7 @@
 @section('title', 'Todo List')
 
 @push('styles')
-<link rel="stylesheet" href="{{ asset('css/todo-list.css') }}?v=4">
+<link rel="stylesheet" href="{{ asset('css/todo-list.css') }}?v=6">
 @endpush
 
 @section('content')
@@ -32,7 +32,12 @@
             <a href="{{ $plannerUrl }}" @unless($showList) aria-current="page" @endunless>Matriks Bulanan</a>
             <a href="{{ $listUrl }}" @if($showList) aria-current="page" @endif>Daftar Tugas</a>
         </nav>
-        <button class="btn todo-export" type="submit" form="todoFilters" formaction="{{ route('todo-list.pkp') }}"><i class="far fa-file-excel mr-1" aria-hidden="true"></i> Unduh PKP Excel</button>
+        <div class="todo-toolbar-actions">
+            <a class="btn todo-light" href="{{ route('todo-list.desktop', ['month' => $monthKey, 'months' => $months]) }}" target="_blank" rel="noopener">
+                <i class="fas fa-desktop mr-1" aria-hidden="true"></i> Matriks Desktop<span class="sr-only"> (tab baru)</span>
+            </a>
+            <button class="btn todo-export" type="submit" form="todoFilters" formaction="{{ route('todo-list.pkp') }}"><i class="far fa-file-excel mr-1" aria-hidden="true"></i> Unduh PKP Excel</button>
+        </div>
     </div>
 
     <div class="todo-grid">
@@ -107,5 +112,11 @@
 @endsection
 
 @push('scripts')
-<script src="{{ asset('js/todo-list.js') }}?v=1"></script>
+@if(config('services.todo_drive.client_id') && config('services.todo_drive.api_key') && config('services.todo_drive.project_number'))
+<script src="{{ asset('js/todo-drive.js') }}" id="todoDriveScript"
+    data-client-id="{{ config('services.todo_drive.client_id') }}"
+    data-api-key="{{ config('services.todo_drive.api_key') }}"
+    data-project-number="{{ config('services.todo_drive.project_number') }}"></script>
+@endif
+<script src="{{ asset('js/todo-list.js') }}?v=2"></script>
 @endpush

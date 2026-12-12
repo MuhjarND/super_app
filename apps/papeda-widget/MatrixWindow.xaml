@@ -1,0 +1,22 @@
+<Window x:Class="PapedaWidget.MatrixWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:wv="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+    Title="Widget Matriks PAPEDA" Width="710" Height="445" MinWidth="375" MinHeight="260"
+    ResizeMode="CanResizeWithGrip" WindowStartupLocation="Manual"
+    Background="#F4F6F9" Language="id-ID" Loaded="InitializeWidget">
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Background="White" BorderBrush="#DBE3ED"
+            BorderThickness="0,0,0,1" Padding="12,8">
+            <WrapPanel VerticalAlignment="Center">
+                <CheckBox x:Name="StartWithWindows" VerticalAlignment="Center"
+                    Margin="0,0,16,0" Content="Mulai saat masuk Windows" Click="ChangeStartup" />
+                <Button x:Name="ReloadButton" Padding="12,4" Margin="0,0,12,0" Content="Segarkan"
+                    IsEnabled="False" Click="ReloadMatrix" />
+                <TextBlock x:Name="StatusText" VerticalAlignment="Center" TextWrapping="Wrap"
+                    Foreground="#536176" Text="Memuat PAPEDA…" />
+            </WrapPanel>
+        </Border>
+        <wv:WebView2 x:Name="MatrixWebView" DefaultBackgroundColor="#F4F6F9" />
+    </DockPanel>
+</Window>

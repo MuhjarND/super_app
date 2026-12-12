@@ -15,6 +15,11 @@
                     <td>
                         <a class="todo-list-task" href="{{ route('todo-list.edit', ['id' => $task->id] + $panelLinks) }}" data-todo-panel>{{ $task->title }}</a>
                         <div class="small todo-muted">{{ $task->indicator ?: 'Tugas umum' }}</div>
+                        @if($task->drive_url)
+                            <a class="small" href="{{ $task->drive_url }}" target="_blank" rel="noopener noreferrer">
+                                <i class="fas fa-paperclip mr-1" aria-hidden="true"></i>Eviden Google Drive<span class="sr-only"> untuk {{ $task->title }} (tab baru)</span>
+                            </a>
+                        @endif
                     </td>
                     <td>@include('todo-list.priority')</td>
                     <td>{{ $task->target_quantity + 0 }} {{ $task->unit }}</td>
