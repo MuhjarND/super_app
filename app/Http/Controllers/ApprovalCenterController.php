@@ -112,7 +112,7 @@ class ApprovalCenterController extends Controller
         }
 
         if ($category === 'surat_cuti' && Schema::hasTable('leave_approvals')) {
-            $query = LeaveApproval::where('status', 'pending');
+            $query = LeaveApproval::forUncancelledRequests()->where('status', 'pending');
             if (!$user->isSuperAdmin()) {
                 $query->whereIn('approver_id', $user->effectiveAssignmentUserIds());
             }
@@ -238,6 +238,7 @@ class ApprovalCenterController extends Controller
 
         if ($category === 'surat_cuti' && Schema::hasTable('leave_approvals')) {
             $query = LeaveApproval::with(['leaveRequest.user', 'leaveRequest.leaveType'])
+                ->forUncancelledRequests()
                 ->where('status', 'pending')
                 ->orderByDesc('updated_at');
 
@@ -399,6 +400,7 @@ class ApprovalCenterController extends Controller
 
         if ($category === 'surat_cuti' && Schema::hasTable('leave_approvals')) {
             $query = LeaveApproval::with(['leaveRequest.user', 'leaveRequest.leaveType', 'approver'])
+                ->forUncancelledRequests()
                 ->whereIn('status', ['approved', 'rejected'])
                 ->orderByDesc('acted_at')
                 ->orderByDesc('id');

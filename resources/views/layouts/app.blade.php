@@ -3414,6 +3414,15 @@
                             </li>
                         @endif
 
+                        @if($showDesktopModule('short_links'))
+                            <li class="nav-item">
+                                <a href="{{ route('short-links.index') }}" class="nav-link {{ request()->routeIs('short-links.*') ? 'active' : '' }}">
+                                    <i class="nav-icon fas fa-link" aria-hidden="true"></i>
+                                    <p>{{ $moduleMenuLabel('short_links', 'Shorten Link') }}</p>
+                                </a>
+                            </li>
+                        @endif
+
                         @if($showDesktopModule('todo_list'))
                             <li class="nav-section" data-section="todo-list">
                                 <button type="button" class="nav-section-toggle">
@@ -3434,15 +3443,6 @@
                                         </a>
                                     </li>
                                 </ul>
-                            </li>
-                        @endif
-
-                        @if($showDesktopModule('short_links'))
-                            <li class="nav-item">
-                                <a href="{{ route('short-links.index') }}" class="nav-link {{ request()->routeIs('short-links.*') ? 'active' : '' }}">
-                                    <i class="nav-icon fas fa-link" aria-hidden="true"></i>
-                                    <p>{{ $moduleMenuLabel('short_links', 'Shorten Link') }}</p>
-                                </a>
                             </li>
                         @endif
 

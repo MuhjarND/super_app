@@ -615,6 +615,7 @@ class DashboardController extends Controller
         }
 
         $pendingLeaveApprovalQuery = LeaveApproval::with(['leaveRequest.user', 'leaveRequest.leaveType'])
+            ->forUncancelledRequests()
             ->where('status', 'pending');
         if (!$user->isSuperAdmin()) {
             $pendingLeaveApprovalQuery->whereIn('approver_id', $user->effectiveAssignmentUserIds());

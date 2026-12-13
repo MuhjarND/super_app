@@ -12,6 +12,13 @@ class LeaveApproval extends Model
     public function approver() { return $this->belongsTo(User::class, 'approver_id'); }
     public function delegatedTo() { return $this->belongsTo(User::class, 'delegated_to_id'); }
 
+    public function scopeForUncancelledRequests($query)
+    {
+        return $query->whereHas('leaveRequest', function ($request) {
+            $request->where('status', '!=', LeaveRequest::STATUS_CANCELLED);
+        });
+    }
+
     public function getRoleLabelAttribute()
     {
         $map = [

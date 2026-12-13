@@ -254,6 +254,7 @@ class AppServiceProvider extends ServiceProvider
 
             if (Schema::hasTable('leave_approvals') && $user->canAccessLeaveApproval()) {
                 $pendingLeaveApprovalQuery = LeaveApproval::with(['leaveRequest.user', 'leaveRequest.leaveType'])
+                    ->forUncancelledRequests()
                     ->where('status', 'pending');
 
                 if (!$user->isSuperAdmin()) {

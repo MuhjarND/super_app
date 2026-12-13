@@ -75,6 +75,10 @@
 @endpush
 
 @section('content')
+    @if(session('warning'))
+        <div class="alert alert-warning" role="alert">{{ session('warning') }}</div>
+    @endif
+
     <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap" style="gap:12px;">
         <div>
             <h3 class="mb-1">Approval Cuti</h3>

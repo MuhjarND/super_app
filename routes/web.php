@@ -189,6 +189,7 @@ Route::middleware(['auth'])->group(function () {
         Route::get('/create', 'LeaveRequestController@create')->name('create');
         Route::post('/', 'LeaveRequestController@store')->name('store');
         Route::post('/atas-nama', 'LeaveRequestController@store')->name('represent.store');
+        Route::get('/atas-nama/saldo', 'LeaveRequestController@representedBalance')->name('represent.balance');
 
         Route::prefix('master')->name('master.')->group(function () {
             Route::get('/jenis-cuti', 'LeaveTypeManagementController@index')->name('types.index');

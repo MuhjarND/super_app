@@ -67,7 +67,7 @@ class LeaveExistingRequestSyncService
     {
         return DB::transaction(function () use ($leaveRequest) {
             $request = LeaveRequest::with('leaveType')->lockForUpdate()->find($leaveRequest->id);
-            if (!$request || !$request->leaveType) {
+            if (!$request || !$request->leaveType || $request->status === LeaveRequest::STATUS_CANCELLED) {
                 return false;
             }
 

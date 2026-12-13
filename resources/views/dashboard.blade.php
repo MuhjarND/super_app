@@ -1126,6 +1126,13 @@
                     </a>
                 @endif
 
+                @if($showMobileModule('short_links'))
+                    <a href="{{ route('short-links.index') }}" class="mobile-app-tile">
+                        <span class="mobile-app-icon calendar"><i class="fas fa-link" aria-hidden="true"></i></span>
+                        <span class="mobile-app-title">{{ $mobileModuleLabel('short_links', 'Shorten Link') }}</span>
+                    </a>
+                @endif
+
                 @if($showMobileModule('calendar') && $dashboardUser && $dashboardUser->canAccessIntegratedCalendar())
                     <a href="{{ route('mobile.menu.show', 'calendar') }}" class="mobile-app-tile">
                         @if($mobileBadge('calendar') > 0)<span class="mobile-app-badge">{{ $mobileBadge('calendar') > 99 ? '99+' : $mobileBadge('calendar') }}</span>@endif
@@ -1138,13 +1145,6 @@
                     <a href="{{ route('mobile.menu.show', 'todo-list') }}" class="mobile-app-tile">
                         <span class="mobile-app-icon dashboard"><i class="fas fa-clipboard-list" aria-hidden="true"></i></span>
                         <span class="mobile-app-title">{{ $mobileModuleLabel('todo_list', 'Todo List') }}</span>
-                    </a>
-                @endif
-
-                @if($showMobileModule('short_links'))
-                    <a href="{{ route('short-links.index') }}" class="mobile-app-tile">
-                        <span class="mobile-app-icon calendar"><i class="fas fa-link" aria-hidden="true"></i></span>
-                        <span class="mobile-app-title">{{ $mobileModuleLabel('short_links', 'Shorten Link') }}</span>
                     </a>
                 @endif
 

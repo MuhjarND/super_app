@@ -6,9 +6,11 @@ use App\Events\LeaveRequestStatusChanged;
 use App\Http\Requests\ApprovalActionRequest;
 use App\Http\Requests\VerifyLeaveDocumentRequest;
 use App\LeaveApproval;
+use App\LeaveRequest;
 use App\LeaveRequestDocument;
 use App\Services\LeaveApprovalService;
 use App\Services\LeaveExistingRequestSyncService;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 class LeaveApprovalController extends Controller
@@ -28,7 +30,12 @@ class LeaveApprovalController extends Controller
         $user = auth()->user();
         abort_unless($user->canAccessLeaveApproval(), 403);
         if (!$this->moduleReady()) { return response()->view('cuti.setup', ['title' => 'Approval Cuti Belum Diaktifkan', 'message' => 'Tabel modul cuti belum dijalankan.']); }
-        $approvals = LeaveApproval::with(['leaveRequest.user', 'leaveRequest.leaveType'])->where('status', 'pending')->whereIn('approver_id', $user->effectiveAssignmentUserIds())->orderBy('step_no')->paginate(20);
+        $approvals = LeaveApproval::with(['leaveRequest.user', 'leaveRequest.leaveType'])
+            ->forUncancelledRequests()
+            ->where('status', 'pending')
+            ->whereIn('approver_id', $user->effectiveAssignmentUserIds())
+            ->orderBy('step_no')
+            ->paginate(20);
         return view('cuti.approval.index', compact('approvals'));
     }
 
@@ -36,6 +43,10 @@ class LeaveApprovalController extends Controller
     {
         $this->abortUnlessCanAct($leaveApproval);
         $leaveApproval->load(['leaveRequest.user', 'leaveRequest.leaveType', 'leaveRequest.documents.verifier', 'leaveRequest.approvals.approver', 'leaveRequest.audits.actor']);
+        if ($leaveApproval->leaveRequest->status === LeaveRequest::STATUS_CANCELLED) {
+            return redirect()->route('cuti.approval.index')->with('warning', 'Pengajuan cuti sudah dibatalkan.');
+        }
+
         return view('cuti.show', ['leaveRequest' => $leaveApproval->leaveRequest, 'leaveApproval' => $leaveApproval]);
     }
 
@@ -95,12 +106,18 @@ class LeaveApprovalController extends Controller
     public function verifyDocument(VerifyLeaveDocumentRequest $request, LeaveApproval $leaveApproval)
     {
         $this->abortUnlessCanAct($leaveApproval);
-        $document = LeaveRequestDocument::where('leave_request_id', $leaveApproval->leave_request_id)->findOrFail($request->document_id);
-        $document->is_verified = (bool) $request->is_verified;
-        $document->verification_note = $request->verification_note;
-        $document->verified_by = auth()->id();
-        $document->verified_at = now();
-        $document->save();
+        DB::transaction(function () use ($request, $leaveApproval) {
+            $leaveRequest = LeaveRequest::lockForUpdate()->findOrFail($leaveApproval->leave_request_id);
+            abort_if($leaveRequest->status === LeaveRequest::STATUS_CANCELLED, 409, 'Pengajuan cuti sudah dibatalkan.');
+
+            $document = LeaveRequestDocument::where('leave_request_id', $leaveRequest->id)->findOrFail($request->document_id);
+            $document->is_verified = (bool) $request->is_verified;
+            $document->verification_note = $request->verification_note;
+            $document->verified_by = auth()->id();
+            $document->verified_at = now();
+            $document->save();
+        });
+
         return back()->with('success', 'Verifikasi dokumen cuti diperbarui.');
     }
 

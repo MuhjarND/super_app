@@ -43,7 +43,7 @@ class LeadershipDashboardController extends Controller
         $approvalSummary = [
             'rapat' => Schema::hasTable('rapat_approvals') ? RapatApproval::where('status', 'pending')->count() : 0,
             'notulensi' => Schema::hasTable('rapat_notulensi_approvals') ? RapatNotulensiApproval::where('status', 'pending')->count() : 0,
-            'cuti' => Schema::hasTable('leave_approvals') ? LeaveApproval::where('status', 'pending')->count() : 0,
+            'cuti' => Schema::hasTable('leave_approvals') ? LeaveApproval::forUncancelledRequests()->where('status', 'pending')->count() : 0,
             'surat' => Schema::hasTable('surat_keluar_approvals') ? SuratKeluarApproval::where('status', 'pending')->count() : 0,
             'zi' => Schema::hasTable('zi_activity_approvals') ? ZiActivityApproval::where('status', 'pending')->count() : 0,
         ];

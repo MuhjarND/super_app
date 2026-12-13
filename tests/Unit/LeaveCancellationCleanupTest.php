@@ -2,6 +2,8 @@
 
 namespace Tests\Unit;
 
+use App\Http\Controllers\LeaveApprovalController;
+use App\Http\Controllers\LeaveReportController;
 use App\LeaveBalance;
 use App\LeaveRequest;
 use App\LeaveType;
@@ -15,6 +17,7 @@ use App\SuratKeluar;
 use App\SuratKeluarCalendarEvent;
 use App\User;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Schema;
@@ -152,10 +155,17 @@ class LeaveCancellationCleanupTest extends TestCase
         $balance = LeaveBalance::create([
             'user_id' => $employee->id, 'leave_type_id' => $leaveType->id, 'year' => 2026,
             'entitlement' => 12, 'used_days' => $usedDays, 'reserved_days' => $reservedDays,
+            'remaining_balance' => 12 - $usedDays - $reservedDays,
         ]);
         $approval = $leave->approvals()->create(['step_no' => 1, 'role_name' => 'ppk', 'status' => 'pending']);
+        $waitingApproval = $leave->approvals()->create(['step_no' => 2, 'role_name' => 'sekretaris_ma', 'status' => 'waiting']);
         $letter = $this->suratKeluar($number);
         $letter->update(['file_path' => 'letters/cuti.pdf']);
+        $calendarEvent = SuratKeluarCalendarEvent::create([
+            'surat_keluar_id' => $letter->id,
+            'type' => 'cuti',
+            'start_date' => '2026-07-28',
+        ]);
         Storage::disk('public')->put('letters/cuti.pdf', 'uji');
         Storage::disk('public')->put('pdf-verifications/form-cuti.pdf', 'uji');
         DB::table('pdf_verifications')->insert([
@@ -174,10 +184,19 @@ class LeaveCancellationCleanupTest extends TestCase
             });
 
         $url = route('cuti.reports.cancel', $leave);
+        $calendar = app(IntegratedCalendarService::class);
+        $calendarFilters = [
+            'start' => '2026-07-01',
+            'end' => '2026-07-31',
+            'modules' => ['cuti'],
+        ];
+        $calendarEventId = 'cuti-' . $leave->id;
         $this->actingAs($employee)->post($url, ['cancellation_reason' => $reason])->assertForbidden();
         $this->actingAs($admin)->from(route('cuti.reports.index'))->post($url, [])->assertSessionHasErrors('cancellation_reason');
         $this->assertSame($status, $leave->fresh()->status);
-        $this->post($url, ['cancellation_reason' => $reason])->assertRedirect(route('cuti.reports.index'));
+        $this->assertContains($calendarEventId, array_column($calendar->build($admin, $calendarFilters)['events'], 'id'));
+        $reportUrl = route('cuti.reports.index', ['status' => LeaveRequest::STATUS_CANCELLED]);
+        $this->post($url, ['cancellation_reason' => $reason])->assertRedirect($reportUrl);
         $this->post($url, ['cancellation_reason' => $reason])->assertForbidden();
 
         $this->assertDatabaseHas('leave_requests', [
@@ -186,8 +205,22 @@ class LeaveCancellationCleanupTest extends TestCase
         ]);
         $this->assertDatabaseHas('leave_audit_trails', ['leave_request_id' => $leave->id, 'event' => 'cancelled', 'note' => $reason]);
         $this->assertSame('cancelled', $approval->fresh()->status);
-        $this->assertSame(2, $balance->fresh()->used_days);
-        $this->assertSame(1, $balance->fresh()->reserved_days);
+        $this->assertSame('cancelled', $waitingApproval->fresh()->status);
+        $report = app(LeaveReportController::class)->index(Request::create($reportUrl));
+        $reportedLeaves = $report->getData()['leaveRequests']->getCollection();
+        $this->assertSame([$leave->id], $reportedLeaves->modelKeys());
+        $pdfContent = view('cuti.reports.pdf.requests', ['leaveRequests' => $reportedLeaves])->render();
+        $this->assertStringContainsString('Dihentikan', $pdfContent);
+        $this->get(route('cuti.reports.excel', ['status' => LeaveRequest::STATUS_CANCELLED]))
+            ->assertOk()
+            ->assertSee($leave->request_number)
+            ->assertSee('Dibatalkan');
+        $balance->refresh();
+        $this->assertSame(2, $balance->used_days);
+        $this->assertSame(1, $balance->reserved_days);
+        $this->assertSame(9, $balance->remaining_balance);
+        $this->assertNotContains($calendarEventId, array_column($calendar->build($admin, $calendarFilters)['events'], 'id'));
+        $this->assertDatabaseMissing('surat_keluar_calendar_events', ['id' => $calendarEvent->id]);
         $this->assertDatabaseMissing('surat_keluars', ['id' => $letter->id]);
         $this->assertDatabaseMissing('pdf_verifications', ['module' => 'cuti', 'document_id' => $leave->id]);
         Storage::disk('public')->assertMissing(['letters/cuti.pdf', 'pdf-verifications/form-cuti.pdf']);
@@ -198,8 +231,39 @@ class LeaveCancellationCleanupTest extends TestCase
     {
         return [
             'approved balance is restored' => [LeaveRequest::STATUS_APPROVED, 5, 1],
+            'completed balance is restored' => [LeaveRequest::STATUS_COMPLETED, 5, 1],
             'submitted balance is released' => [LeaveRequest::STATUS_SUBMITTED, 2, 4],
+            'verified balance is released' => [LeaveRequest::STATUS_VERIFIED, 2, 4],
         ];
+    }
+
+    public function test_cancelled_leave_with_stale_pending_approval_cannot_be_processed(): void
+    {
+        [$employee, $leaveType] = $this->baseData();
+        $approver = User::create(['name' => 'Pejabat Persetujuan']);
+        $cancelled = $this->leaveRequest($employee, $leaveType, null, LeaveRequest::STATUS_CANCELLED);
+        $active = $this->leaveRequest($employee, $leaveType, null, LeaveRequest::STATUS_SUBMITTED);
+        $attributes = ['step_no' => 1, 'role_name' => 'ppk', 'approver_id' => $approver->id, 'status' => 'pending'];
+        $staleApproval = $cancelled->approvals()->create($attributes);
+        $activeApproval = $active->approvals()->create($attributes);
+        $document = $cancelled->documents()->create([
+            'document_type' => 'dokumen_pendukung',
+            'original_name' => 'dokumen.pdf',
+            'file_path' => 'cuti/dokumen.pdf',
+        ]);
+
+        $this->actingAs($approver);
+        $queue = app(LeaveApprovalController::class)->index()->getData()['approvals'];
+        $this->assertSame([$activeApproval->id], $queue->getCollection()->modelKeys());
+        $this->get(route('cuti.approval.show', $staleApproval))
+            ->assertRedirect(route('cuti.approval.index'))
+            ->assertSessionHas('warning', 'Pengajuan cuti sudah dibatalkan.');
+        $this->postJson(route('cuti.approval.approve', $staleApproval))->assertStatus(422);
+        $this->postJson(route('cuti.approval.verify-document', $staleApproval), [
+            'document_id' => $document->id,
+            'is_verified' => true,
+        ])->assertStatus(409);
+        $this->assertFalse($document->fresh()->is_verified);
     }
 
     public function test_satker_cancellation_clears_manual_number_without_deleting_an_existing_letter(): void

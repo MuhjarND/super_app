@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\LeaveBalance;
 use App\LeaveType;
+use App\Role;
 use App\Services\LeaveBalanceService;
 use App\User;
 use Illuminate\Database\Schema\Blueprint;
@@ -21,6 +22,7 @@ class LeaveAnnualRecapTest extends TestCase
             $table->string('name');
             $table->string('email')->unique();
             $table->string('password');
+            $table->boolean('status_aktif_pegawai')->default(true);
             $table->rememberToken();
             $table->timestamps();
         });
@@ -29,6 +31,7 @@ class LeaveAnnualRecapTest extends TestCase
             $table->string('code')->unique();
             $table->string('name');
             $table->boolean('requires_balance')->default(false);
+            $table->string('status')->default('active');
             $table->timestamps();
         });
         Schema::create('leave_balances', function (Blueprint $table) {
@@ -170,5 +173,49 @@ class LeaveAnnualRecapTest extends TestCase
         $this->assertSame(12, $snapshot['remaining_balance']);
         $this->assertSame(0, $snapshot['carry_forward_by_year'][2025]);
         $this->assertSame(0, $snapshot['carry_forward_by_year'][2024]);
+    }
+
+    public function test_represented_employee_balance_uses_the_selected_year_and_does_not_write_balances(): void
+    {
+        require_once database_path('migrations/2024_01_01_000001_create_roles_table.php');
+        (new \CreateRolesTable())->up();
+
+        $admin = $this->balancePreviewUser('admin');
+        $employee = $this->balancePreviewUser('employee');
+        $inactive = $this->balancePreviewUser('inactive');
+        $inactive->forceFill(['status_aktif_pegawai' => false])->save();
+        $satker = $this->balancePreviewUser('satker');
+        $admin->roles()->attach(Role::create(['name' => 'admin_kepegawaian', 'display_name' => 'Admin Kepegawaian']));
+        $satker->roles()->attach(Role::create(['name' => 'satker', 'display_name' => 'Satker']));
+        $annual = LeaveType::create(['code' => LeaveType::CODE_TAHUNAN, 'name' => 'Cuti Tahunan', 'requires_balance' => true]);
+        LeaveType::create(['code' => 'CS', 'name' => 'Cuti Sakit', 'requires_balance' => false]);
+        LeaveType::create(['code' => 'NONAKTIF', 'name' => 'Cuti Nonaktif', 'requires_balance' => true, 'status' => 'inactive']);
+        LeaveBalance::create([
+            'user_id' => $employee->id, 'leave_type_id' => $annual->id, 'year' => 2026,
+            'entitlement' => 12, 'used_days' => 3, 'reserved_days' => 2, 'remaining_balance' => 7,
+        ]);
+
+        $url = route('cuti.represent.balance', ['employee_id' => $employee->id, 'year' => 2026]);
+        $this->actingAs($employee)->getJson($url)->assertForbidden();
+        $response = $this->actingAs($admin)->getJson($url)->assertOk()->assertExactJson([
+            'year' => 2026, 'balances' => [['name' => 'Cuti Tahunan', 'remaining_days' => 7]],
+        ]);
+        $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
+        $this->getJson(route('cuti.represent.balance', ['employee_id' => $employee->id, 'year' => 2027]))
+            ->assertOk()->assertExactJson(['year' => 2027, 'balances' => [['name' => 'Cuti Tahunan', 'remaining_days' => 18]]]);
+        $this->getJson(route('cuti.represent.balance', ['employee_id' => $employee->id]))
+            ->assertOk()->assertJsonPath('year', now()->year);
+        foreach ([$admin, $inactive, $satker] as $unavailable) {
+            $this->getJson(route('cuti.represent.balance', ['employee_id' => $unavailable->id]))->assertNotFound();
+        }
+        $this->assertSame(1, LeaveBalance::count());
+    }
+
+    private function balancePreviewUser(string $name): User
+    {
+        $user = User::create(['name' => $name, 'email' => $name . '@example.test', 'password' => 'fixture']);
+        $user->setRelation('activeJabatanDelegations', collect());
+
+        return $user;
     }
 }

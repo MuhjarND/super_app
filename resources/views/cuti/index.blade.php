@@ -573,6 +573,45 @@
         var approvalStatusModal = $('#leaveApprovalStatusModal');
         var approvalStatusMeta = $('#leaveApprovalStatusMeta');
         var approvalStatusList = $('#leaveApprovalStatusList');
+        var representedForm = $('#representLeaveRequestForm');
+        var representedBalance = representedForm.find('[data-represented-balance]');
+        var balanceContent = representedBalance.find('[data-represented-balance-content]');
+        var balanceRequest;
+
+        function refreshRepresentedBalance() {
+            if (balanceRequest) {
+                balanceRequest.abort();
+            }
+
+            var employeeId = representedForm.find('[name="employee_id"]').val();
+            representedBalance.toggleClass('d-none', !employeeId);
+            if (!employeeId) {
+                balanceContent.empty();
+                return;
+            }
+
+            balanceContent.text('Memuat saldo cuti…');
+            var startDate = representedForm.find('[name="start_date"]').val();
+            balanceRequest = $.getJSON(representedBalance.attr('data-represented-balance'), {
+                employee_id: employeeId,
+                year: startDate.split('-')[0]
+            }).done(function (result) {
+                if (!result.balances.length) {
+                    balanceContent.text('Belum ada jenis cuti yang memakai saldo.');
+                    return;
+                }
+
+                var list = $('<ul class="mb-0 pl-3"></ul>');
+                result.balances.forEach(function (balance) {
+                    list.append($('<li></li>').text(balance.name + ' · ' + balance.remaining_days + ' hari'));
+                });
+                balanceContent.text('Tahun ' + result.year).append(list);
+            }).fail(function (_, status) {
+                if (status !== 'abort') {
+                    balanceContent.text('Saldo cuti gagal dimuat. Pilih kembali pegawai atau tanggal mulai.');
+                }
+            });
+        }
 
         function escapeHtml(value) {
             return String(value || '').replace(/[&<>"']/g, function (char) {
@@ -733,6 +772,9 @@
             renderApprovalFlow(button.data('approval-flow'));
             approvalStatusModal.modal('show');
         });
+
+        $('#representLeaveRequestModal').on('show.bs.modal', refreshRepresentedBalance);
+        representedForm.on('change', '[name="employee_id"], [name="start_date"]', refreshRepresentedBalance);
 
         if (oldMode === 'edit' && oldLeaveId) {
             fillEditModal({

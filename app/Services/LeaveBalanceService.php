@@ -30,6 +30,11 @@ class LeaveBalanceService
         return $snapshot;
     }
 
+    public function previewRemainingBalance(User $user, LeaveType $leaveType, int $year): int
+    {
+        return $this->remainingDays($this->prepareBalance($user, $leaveType, $year));
+    }
+
     public function recordAnnualRecap(User $user, $year, $previousYearCarryForward, $twoYearsAgoCarryForward, $usedDays, User $actor, $unusedTwoConsecutiveYears = false)
     {
         return DB::transaction(function () use ($user, $year, $previousYearCarryForward, $twoYearsAgoCarryForward, $usedDays, $actor, $unusedTwoConsecutiveYears) {
@@ -232,6 +237,11 @@ class LeaveBalanceService
 
     protected function ensureBalance(User $user = null, LeaveType $leaveType, $year)
     {
+        return $this->recalculateRemaining($this->prepareBalance($user, $leaveType, $year));
+    }
+
+    private function prepareBalance(?User $user, LeaveType $leaveType, $year): LeaveBalance
+    {
         if (!$user) {
             throw new \InvalidArgumentException('User wajib tersedia untuk menghitung saldo cuti.');
         }
@@ -263,8 +273,6 @@ class LeaveBalanceService
                 $balance->carry_forward = array_sum($breakdown);
             }
         }
-
-        $this->recalculateRemaining($balance);
 
         return $balance;
     }
@@ -372,17 +380,21 @@ class LeaveBalanceService
 
     protected function recalculateRemaining(LeaveBalance $balance)
     {
-        $balance->remaining_balance = (int) $balance->opening_balance
+        $balance->remaining_balance = $this->remainingDays($balance);
+        $balance->save();
+
+        return $balance;
+    }
+
+    private function remainingDays(LeaveBalance $balance): int
+    {
+        return (int) $balance->opening_balance
             + (int) $balance->entitlement
             + (int) $balance->carry_forward
             + (int) $balance->adjustment_plus
             - (int) $balance->adjustment_minus
             - (int) $balance->used_days
             - (int) $balance->reserved_days;
-
-        $balance->save();
-
-        return $balance;
     }
 
     protected function yearFromLeaveRequest(LeaveRequest $leaveRequest)

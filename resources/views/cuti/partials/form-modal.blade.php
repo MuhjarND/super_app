@@ -54,6 +54,10 @@
                             </select>
                             <small class="form-text text-muted">Dengan mengajukan cuti ini, Anda memverifikasi pengajuan dan lampirannya. Pengajuan diteruskan ke atasan langsung pegawai.</small>
                         </div>
+                        <div class="form-group rounded border bg-light px-3 py-2 d-none" data-represented-balance="{{ route('cuti.represent.balance') }}">
+                            <strong>Sisa saldo cuti pegawai</strong>
+                            <div class="small" role="status" data-represented-balance-content></div>
+                        </div>
                     @endif
                     @if($isSatkerApplicant)
                         <div class="form-group">

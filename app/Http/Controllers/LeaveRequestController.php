@@ -52,10 +52,7 @@ class LeaveRequestController extends Controller
             ->whereIn('user_id', $visibleUserIds)
             ->latest('id')
             ->paginate(15);
-        $leaveTypes = LeaveType::where('status', 'active')
-            ->where('code', '!=', LeaveType::CODE_BERSAMA)
-            ->orderBy('name')
-            ->get();
+        $leaveTypes = $this->requestableLeaveTypes()->get();
         $balanceYear = (int) request('balance_year', now()->year);
         $leaveBalanceSummaries = $leaveTypes
             ->where('requires_balance', true)
@@ -179,6 +176,35 @@ class LeaveRequestController extends Controller
             });
     }
 
+    public function representedBalance(Request $request)
+    {
+        $this->authorize('submitOnBehalf', LeaveRequest::class);
+        abort_unless($this->moduleReady() && Schema::hasTable('leave_balances'), 503);
+
+        $data = $request->validate([
+            'employee_id' => 'required|integer|min:1',
+            'year' => 'nullable|integer|between:1,9999',
+        ]);
+        $employee = $this->representedEmployees($request->user())->findOrFail($data['employee_id']);
+        $year = (int) ($data['year'] ?? now()->year);
+        $balances = $this->requestableLeaveTypes()->where('requires_balance', true)->get()
+            ->map(function (LeaveType $leaveType) use ($employee, $year) {
+                return [
+                    'name' => $leaveType->name,
+                    'remaining_days' => $this->balanceService->previewRemainingBalance($employee, $leaveType, $year),
+                ];
+            });
+
+        return response()->json(['year' => $year, 'balances' => $balances], 200, ['Cache-Control' => 'private, no-store']);
+    }
+
+    private function requestableLeaveTypes()
+    {
+        return LeaveType::where('status', 'active')
+            ->where('code', '!=', LeaveType::CODE_BERSAMA)
+            ->orderBy('name');
+    }
+
     public function show(LeaveRequest $leaveRequest)
     {
         $this->abortIfUnauthorized();
@@ -270,7 +296,8 @@ class LeaveRequestController extends Controller
 
         $this->cancelRequest($leaveRequest, 'cancelFromReport', $validated['cancellation_reason']);
 
-        return back()->with('success', 'Pengajuan cuti pegawai berhasil dibatalkan.');
+        return redirect()->route('cuti.reports.index', ['status' => LeaveRequest::STATUS_CANCELLED])
+            ->with('success', 'Pengajuan cuti pegawai berhasil dibatalkan.');
     }
 
     private function cancelRequest(LeaveRequest $leaveRequest, string $ability, ?string $reason = null): void

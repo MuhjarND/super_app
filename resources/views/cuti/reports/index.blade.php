@@ -50,7 +50,13 @@
                                     <div class="small text-muted mt-1">{{ $leaveRequest->cancellation_reason }}</div>
                                 @endif
                             </td>
-                            <td><small class="text-muted">{{ $leaveRequest->approvals->where('status','approved')->count() }}/{{ $leaveRequest->approvals->count() }} selesai</small></td>
+                            <td>
+                                @if($leaveRequest->status === \App\LeaveRequest::STATUS_CANCELLED)
+                                    <span class="badge badge-dark app-status-badge">Dihentikan</span>
+                                @else
+                                    <small class="text-muted">{{ $leaveRequest->approvals->where('status','approved')->count() }}/{{ $leaveRequest->approvals->count() }} selesai</small>
+                                @endif
+                            </td>
                             <td class="app-action-cell">
                                 <div class="app-action-group">
                                     @if(in_array($leaveRequest->status, ['approved','rejected']))

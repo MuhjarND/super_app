@@ -371,6 +371,10 @@ class LeaveReportController extends Controller
             });
         }
 
+        if ($request->input('status') === LeaveRequest::STATUS_CANCELLED) {
+            $query->orderByDesc('cancelled_at');
+        }
+
         $leaveRequests = $withOptions
             ? $query->orderByDesc('id')->paginate(20)->appends($request->query())
             : $query->orderByDesc('id')->get();
