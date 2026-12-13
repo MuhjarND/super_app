@@ -9,12 +9,14 @@ use App\LeaveType;
 use App\Unit;
 use App\User;
 use App\Services\LeaveBalanceService;
+use App\Services\LeaveDocumentService;
 use App\Services\LeaveExistingRequestSyncService;
 use Barryvdh\DomPDF\Facade as PDF;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 
 class LeaveReportController extends Controller
@@ -137,7 +139,7 @@ class LeaveReportController extends Controller
         return view('cuti.reports.index', compact('leaveRequests', 'filters', 'leaveTypes', 'units'));
     }
 
-    public function updateReportedDates(Request $request, LeaveRequest $leaveRequest, LeaveExistingRequestSyncService $syncService)
+    public function updateReportedDates(Request $request, LeaveRequest $leaveRequest, LeaveExistingRequestSyncService $syncService, LeaveDocumentService $documentService)
     {
         $this->authorize('updateReportedDates', $leaveRequest);
         abort_unless($this->moduleReady(), 503);
@@ -145,28 +147,51 @@ class LeaveReportController extends Controller
         $validated = $request->validate([
             'start_date' => 'required|date',
             'end_date' => 'required|date|after_or_equal:start_date',
+            'grant_travel_leave' => 'nullable|boolean',
+            'travel_leave_proof' => 'nullable|file|max:10240|mimes:pdf,jpg,jpeg,png,doc,docx',
             'change_note' => 'required|string|max:500',
         ], [], [
             'start_date' => 'tanggal mulai',
             'end_date' => 'tanggal selesai',
+            'grant_travel_leave' => 'tambahkan cuti perjalanan',
+            'travel_leave_proof' => 'bukti cuti perjalanan',
             'change_note' => 'alasan perubahan',
         ]);
 
         $actor = $request->user();
-        $updated = DB::transaction(function () use ($leaveRequest, $validated, $actor, $syncService) {
-            User::whereKey($leaveRequest->user_id)->lockForUpdate()->firstOrFail();
+        $grantTravelLeave = $request->boolean('grant_travel_leave');
+        $proof = $grantTravelLeave ? ($validated['travel_leave_proof'] ?? null) : null;
+        $proofPath = null;
+        try {
+            $updated = DB::transaction(function () use ($leaveRequest, $validated, $actor, $syncService, $documentService, $grantTravelLeave, $proof, &$proofPath) {
+                User::whereKey($leaveRequest->user_id)->lockForUpdate()->firstOrFail();
 
-            return $syncService->updateRequestDates(
-                $leaveRequest,
-                $validated['start_date'],
-                $validated['end_date'],
-                $actor,
-                $validated['change_note']
-            );
-        });
+                $updated = $syncService->updateRequestDates(
+                    $leaveRequest,
+                    $validated['start_date'],
+                    $validated['end_date'],
+                    $actor,
+                    $validated['change_note'],
+                    $grantTravelLeave
+                );
 
-        if (!$updated->wasChanged(['start_date', 'end_date'])) {
-            return back()->with('success', 'Tanggal cuti masih sama.');
+                if ($proof && $updated->wasChanged(['travel_leave_requested', 'travel_leave_days', 'travel_leave_granted'])) {
+                    $document = $documentService->storeTravelLeaveProof($updated, $proof);
+                    $proofPath = $document->file_path;
+                    $document->update(['is_verified' => true, 'verified_by' => $actor->id, 'verified_at' => now()]);
+                }
+
+                return $updated;
+            });
+        } catch (\Throwable $exception) {
+            if ($proofPath) {
+                Storage::disk('public')->delete($proofPath);
+            }
+            throw $exception;
+        }
+
+        if (!$updated->wasChanged()) {
+            return back()->with('success', 'Data cuti masih sama.');
         }
 
         if (in_array($updated->status, [LeaveRequest::STATUS_APPROVED, LeaveRequest::STATUS_COMPLETED], true)) {
@@ -181,7 +206,7 @@ class LeaveReportController extends Controller
         }
 
         return back()->with('success', sprintf(
-            'Tanggal cuti %s berhasil diubah menjadi %s sampai %s.',
+            'Perubahan cuti %s untuk periode %s sampai %s berhasil disimpan.',
             optional($updated->user)->name ?: 'pegawai',
             $updated->start_date->format('d-m-Y'),
             $updated->end_date->format('d-m-Y')

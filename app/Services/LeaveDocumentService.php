@@ -63,13 +63,22 @@ class LeaveDocumentService
 
         $storedPath = $file->store('cuti/documents/' . $leaveRequest->id, 'public');
 
-        return $leaveRequest->documents()->create([
-            'document_type' => LeaveRequestDocument::TYPE_TRAVEL_LEAVE_PROOF,
-            'original_name' => $file->getClientOriginalName(),
-            'file_path' => $storedPath,
-            'mime_type' => $file->getClientMimeType(),
-            'file_size' => (int) $file->getSize(),
-        ]);
+        if (!$storedPath) {
+            throw ValidationException::withMessages(['travel_leave_proof' => 'Bukti cuti perjalanan gagal disimpan.']);
+        }
+
+        try {
+            return $leaveRequest->documents()->create([
+                'document_type' => LeaveRequestDocument::TYPE_TRAVEL_LEAVE_PROOF,
+                'original_name' => $file->getClientOriginalName(),
+                'file_path' => $storedPath,
+                'mime_type' => $file->getClientMimeType(),
+                'file_size' => (int) $file->getSize(),
+            ]);
+        } catch (\Throwable $exception) {
+            Storage::disk('public')->delete($storedPath);
+            throw $exception;
+        }
     }
 
     public function streamDecisionLetter(LeaveRequest $leaveRequest)
@@ -86,6 +95,7 @@ class LeaveDocumentService
             return response($this->buildDecisionPdfContent($leaveRequest), 200, [
                 'Content-Type' => 'application/pdf',
                 'Content-Disposition' => 'inline; filename="' . $this->buildFilename($leaveRequest) . '"',
+                'Cache-Control' => 'private, no-store',
             ]);
         });
     }

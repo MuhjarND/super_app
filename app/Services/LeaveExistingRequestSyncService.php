@@ -109,9 +109,9 @@ class LeaveExistingRequestSyncService
         });
     }
 
-    public function updateRequestDates(LeaveRequest $leaveRequest, $startDate, $endDate, User $actor, $note)
+    public function updateRequestDates(LeaveRequest $leaveRequest, $startDate, $endDate, User $actor, $note, bool $grantTravelLeave = false)
     {
-        return DB::transaction(function () use ($leaveRequest, $startDate, $endDate, $actor, $note) {
+        return DB::transaction(function () use ($leaveRequest, $startDate, $endDate, $actor, $note, $grantTravelLeave) {
             $request = LeaveRequest::with('leaveType')->lockForUpdate()->findOrFail($leaveRequest->id);
             Gate::forUser($actor)->authorize('updateReportedDates', $request);
             $start = Carbon::parse($startDate)->startOfDay();
@@ -120,8 +120,22 @@ class LeaveExistingRequestSyncService
             $oldEnd = optional($request->end_date)->toDateString();
             $oldYear = optional($request->start_date)->year;
             $oldDays = $request->regularLeaveDays();
+            $oldAccountedDays = $this->accountedDays($request, $oldDays);
+            $oldTravelDays = $request->approvedTravelLeaveDays();
+            if ($grantTravelLeave && $oldTravelDays === 0) {
+                if (!in_array($request->status, $this->usedStatuses(), true)) {
+                    throw ValidationException::withMessages([
+                        'grant_travel_leave' => 'Cuti perjalanan dapat diberikan melalui laporan setelah pengajuan disetujui.',
+                    ]);
+                }
 
-            if ($start->toDateString() === $oldStart && $end->toDateString() === $oldEnd) {
+                $request->travel_leave_requested = true;
+                $request->travel_leave_days = 1;
+                $request->travel_leave_granted = true;
+            }
+
+            $travelChanged = $request->isDirty(['travel_leave_requested', 'travel_leave_days', 'travel_leave_granted']);
+            if (!$travelChanged && $start->toDateString() === $oldStart && $end->toDateString() === $oldEnd) {
                 return $request;
             }
 
@@ -140,7 +154,7 @@ class LeaveExistingRequestSyncService
 
             if ($request->approvedTravelLeaveDays() > $newDays) {
                 throw ValidationException::withMessages([
-                    'end_date' => 'Durasi cuti baru tidak boleh lebih pendek dari jumlah hari cuti perjalanan yang sudah disetujui.',
+                    'end_date' => 'Jumlah hari cuti perjalanan tidak boleh melebihi total hari cuti efektif.',
                 ]);
             }
 
@@ -161,7 +175,6 @@ class LeaveExistingRequestSyncService
                 throw ValidationException::withMessages(['start_date' => 'Tanggal cuti baru bentrok dengan pengajuan lain milik pegawai tersebut.']);
             }
 
-            $oldAccountedDays = $this->accountedDays($request, $request->regularLeaveDays());
             $newAccountedDays = $this->accountedDays($request, $newDays);
             $difference = $newAccountedDays - $oldAccountedDays;
 
@@ -176,7 +189,7 @@ class LeaveExistingRequestSyncService
                 if (!$balance || $newAccountedDays > $availableForRequest) {
                     throw ValidationException::withMessages([
                         'end_date' => sprintf(
-                            'Saldo cuti tidak mencukupi untuk perubahan tanggal. Dibutuhkan %d hari, sedangkan saldo yang tersedia untuk pengajuan ini %d hari.',
+                            'Saldo cuti tidak mencukupi untuk perubahan ini. Dibutuhkan %d hari, sedangkan saldo yang tersedia untuk pengajuan ini %d hari.',
                             $newAccountedDays,
                             max(0, $availableForRequest)
                         ),
@@ -196,7 +209,7 @@ class LeaveExistingRequestSyncService
 
             $this->adjustBalance($request, $difference);
 
-            if ($request->letter_number && Schema::hasTable('surat_keluar_calendar_events')) {
+            if ($request->wasChanged(['start_date', 'end_date']) && $request->letter_number && Schema::hasTable('surat_keluar_calendar_events')) {
                 SuratKeluarCalendarEvent::where('type', 'cuti')
                     ->whereHas('suratKeluar', function ($query) use ($request) {
                         $query->where('nomor_surat', $request->letter_number);
@@ -209,8 +222,8 @@ class LeaveExistingRequestSyncService
                     'leave_request_id' => $request->id,
                     'actor_id' => $actor->id,
                     'event' => LeaveRequestStatusChanged::DATES_UPDATED,
-                    'old_values_json' => ['start_date' => $oldStart, 'end_date' => $oldEnd, 'days' => $oldDays],
-                    'new_values_json' => ['start_date' => $start->toDateString(), 'end_date' => $end->toDateString(), 'days' => $newDays],
+                    'old_values_json' => ['start_date' => $oldStart, 'end_date' => $oldEnd, 'days' => $oldDays, 'travel_leave_days' => $oldTravelDays],
+                    'new_values_json' => ['start_date' => $start->toDateString(), 'end_date' => $end->toDateString(), 'days' => $newDays, 'travel_leave_days' => $request->approvedTravelLeaveDays()],
                     'note' => trim((string) $note),
                     'ip_address' => request() ? request()->ip() : null,
                     'user_agent' => request() ? request()->userAgent() : null,

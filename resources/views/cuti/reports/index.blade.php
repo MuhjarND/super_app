@@ -43,8 +43,8 @@
                             <td>{{ $leaveRequest->period_label }}</td>
                             <td>
                                 {{ $leaveRequest->requested_days }} hari
-                                @if($leaveRequest->travel_leave_requested)
-                                    <br><small class="text-info">Termasuk {{ $leaveRequest->requestedTravelLeaveDays() }} hari cuti perjalanan</small>
+                                @if($leaveRequest->showsTravelLeaveInDocument())
+                                    <br><small class="text-info">Termasuk {{ $leaveRequest->documentTravelLeaveDays() }} hari cuti perjalanan</small>
                                 @endif
                             </td>
                             <td>
@@ -69,15 +69,17 @@
                                     @endif
                                     @if(in_array($leaveRequest->id, $editableDateIds, true))
                                         <button type="button" class="btn btn-primary btn-sm text-nowrap js-edit-reported-dates"
-                                            aria-label="Ubah tanggal cuti {{ optional($leaveRequest->user)->name }}"
+                                            aria-label="Ubah cuti {{ optional($leaveRequest->user)->name }}"
                                             data-toggle="modal" data-target="#reportedDatesModal"
                                             data-update-url="{{ route('cuti.reports.dates.update', $leaveRequest) }}"
                                             data-leave-request-id="{{ $leaveRequest->id }}"
                                             data-user-name="{{ optional($leaveRequest->user)->name }}"
                                             data-leave-type-name="{{ optional($leaveRequest->leaveType)->name }}"
                                             data-start-date="{{ optional($leaveRequest->start_date)->toDateString() }}"
-                                            data-end-date="{{ optional($leaveRequest->end_date)->toDateString() }}">
-                                            <i class="fas fa-calendar-alt mr-1" aria-hidden="true"></i> Ubah tanggal
+                                            data-end-date="{{ optional($leaveRequest->end_date)->toDateString() }}"
+                                            data-travel-editable="{{ in_array($leaveRequest->status, ['approved', 'completed'], true) ? 1 : 0 }}"
+                                            data-travel-days="{{ $leaveRequest->approvedTravelLeaveDays() }}">
+                                            <i class="fas fa-calendar-alt mr-1" aria-hidden="true"></i> Ubah cuti
                                         </button>
                                     @endif
                                     @if(in_array($leaveRequest->id, $cancellableIds, true))
@@ -111,10 +113,10 @@
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title" id="reportedDatesModalLabel">Edit Tanggal Pengambilan Cuti</h5>
+                <h5 class="modal-title" id="reportedDatesModalLabel">Ubah Cuti</h5>
                 <button type="button" class="close" data-dismiss="modal" aria-label="Tutup"><span aria-hidden="true">&times;</span></button>
             </div>
-            <form method="POST" id="reportedDatesForm" action="{{ old('edit_leave_request_id') ? route('cuti.reports.dates.update', old('edit_leave_request_id')) : '#' }}">
+            <form method="POST" enctype="multipart/form-data" id="reportedDatesForm" action="{{ old('edit_leave_request_id') ? route('cuti.reports.dates.update', old('edit_leave_request_id')) : '#' }}">
                 @csrf
                 @method('PUT')
                 <input type="hidden" name="edit_leave_request_id" id="reportedDatesLeaveRequestId" value="{{ old('edit_leave_request_id') }}">
@@ -137,21 +139,40 @@
                             @error('end_date')<div class="invalid-feedback">{{ $message }}</div>@enderror
                         </div>
                     </div>
+                    <fieldset id="reportedTravelFields" class="d-none" disabled>
+                        <p class="small text-muted d-none" id="reportedExistingTravelDays"></p>
+                        <div class="form-group" id="reportedTravelOption">
+                            <div class="form-check">
+                                <input type="checkbox" name="grant_travel_leave" value="1" id="reportedGrantTravel"
+                                    class="form-check-input @error('grant_travel_leave') is-invalid @enderror"
+                                    aria-describedby="reportedTravelHelp" {{ old('grant_travel_leave') ? 'checked' : '' }}>
+                                <label class="form-check-label" for="reportedGrantTravel">Tambahkan 1 hari cuti perjalanan</label>
+                                @error('grant_travel_leave')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                            </div>
+                            <small id="reportedTravelHelp" class="form-text text-muted">Satu hari dalam rentang cuti ini tidak mengurangi saldo.</small>
+                        </div>
+                        <div class="form-group d-none" id="reportedTravelProofField">
+                            <label for="reportedTravelProof">Bukti Cuti Perjalanan</label>
+                            <input type="file" name="travel_leave_proof" id="reportedTravelProof" class="form-control-file @error('travel_leave_proof') is-invalid @enderror" accept=".pdf,.jpg,.jpeg,.png,.doc,.docx" aria-describedby="reportedTravelProofHelp" disabled>
+                            @error('travel_leave_proof')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                            <small id="reportedTravelProofHelp" class="form-text text-muted">Opsional, maksimal 10 MB per file.</small>
+                        </div>
+                    </fieldset>
                     <div class="form-group mb-0">
                         <label for="reportedDatesNote">Alasan Perubahan</label>
                         <textarea name="change_note" id="reportedDatesNote" class="form-control @error('change_note') is-invalid @enderror" rows="3" maxlength="500" required>{{ old('change_note') }}</textarea>
                         @error('change_note')<div class="invalid-feedback">{{ $message }}</div>@enderror
-                    <small class="form-text text-muted">
-                        Jumlah hari efektif dan saldo cuti akan dihitung ulang otomatis.
-                        @unless(auth()->user()->isSuperAdmin())
-                            Jadwal baru langsung berlaku dan pegawai akan diberi tahu.
-                        @endunless
-                    </small>
+                        <small class="form-text text-muted">
+                            Jumlah hari efektif dan saldo cuti akan dihitung ulang otomatis.
+                            @unless(auth()->user()->isSuperAdmin())
+                                Perubahan langsung berlaku dan pegawai akan diberi tahu.
+                            @endunless
+                        </small>
                     </div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-outline-secondary" data-dismiss="modal">Batal</button>
-                    <button type="submit" class="btn btn-primary"><i class="fas fa-save mr-1"></i>Simpan Tanggal</button>
+                    <button type="submit" class="btn btn-primary"><i class="fas fa-save mr-1"></i>Simpan Perubahan</button>
                 </div>
             </form>
         </div>
@@ -219,6 +240,25 @@
 @push('scripts')
 <script>
     $(function () {
+        var $grantTravel = $('#reportedGrantTravel');
+
+        function toggleTravelProof() {
+            var visible = $grantTravel.is(':checked') && !$grantTravel.is(':disabled');
+            $('#reportedTravelProofField').toggleClass('d-none', !visible);
+            $('#reportedTravelProof').prop('disabled', !visible);
+        }
+
+        function configureTravelFields($button) {
+            var editable = $button.data('travel-editable') === 1;
+            var days = $button.data('travel-days') || 0;
+            $('#reportedTravelFields').toggleClass('d-none', !editable).prop('disabled', !editable);
+            $('#reportedExistingTravelDays').toggleClass('d-none', !days).text('Cuti perjalanan sudah diberikan sebanyak ' + days + ' hari.');
+            $('#reportedTravelOption').toggleClass('d-none', days > 0);
+            $grantTravel.prop('disabled', days > 0);
+            toggleTravelProof();
+        }
+
+        $grantTravel.on('change', toggleTravelProof);
         $('.js-edit-reported-dates').on('click', function () {
             var $button = $(this);
             var employeeName = $button.data('user-name') || '-';
@@ -231,10 +271,18 @@
             $('#reportedDatesLeaveTypeName').text(leaveTypeName);
             $('#reportedStartDate').val($button.data('start-date'));
             $('#reportedEndDate').val($button.data('end-date'));
+            $grantTravel.prop('checked', false);
+            $('#reportedTravelProof').val('');
+            configureTravelFields($button);
             $('#reportedDatesNote').val('');
         });
 
-        @if(old('edit_leave_request_id') && ($errors->has('start_date') || $errors->has('end_date') || $errors->has('change_note')))
+        @if(old('edit_leave_request_id') && $errors->any())
+            var previousId = @json(old('edit_leave_request_id'));
+            var $previousButton = $('.js-edit-reported-dates').filter(function () {
+                return this.dataset.leaveRequestId === String(previousId);
+            }).first();
+            configureTravelFields($previousButton);
             $('#reportedDatesEmployeeName').text(@json(old('edit_employee_name', 'Pegawai')));
             $('#reportedDatesLeaveTypeName').text(@json(old('edit_leave_type_name', 'Jenis cuti')));
             $('#reportedDatesModal').modal('show');

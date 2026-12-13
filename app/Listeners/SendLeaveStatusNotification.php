@@ -83,9 +83,15 @@ class SendLeaveStatusNotification
     protected function buildRequesterPayload($leaveRequest, $eventName)
     {
         if ($eventName === LeaveRequestStatusChanged::DATES_UPDATED) {
+            $travelDays = $leaveRequest->approvedTravelLeaveDays();
+            $message = 'Data cuti Bapak/Ibu telah diperbarui untuk periode ' . $leaveRequest->period_label . '.';
+            if ($travelDays > 0) {
+                $message .= ' Periode tersebut termasuk ' . $travelDays . ' hari cuti perjalanan yang tidak mengurangi saldo cuti.';
+            }
+
             return [
                 'title' => 'Jadwal cuti diperbarui',
-                'message' => 'Jadwal cuti Bapak/Ibu diubah menjadi ' . $leaveRequest->period_label . '. Perubahan jadwal sudah berlaku.',
+                'message' => $message,
             ];
         }
 

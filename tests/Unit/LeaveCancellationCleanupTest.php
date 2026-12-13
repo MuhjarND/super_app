@@ -7,6 +7,7 @@ use App\Http\Controllers\LeaveReportController;
 use App\Jabatan;
 use App\LeaveBalance;
 use App\LeaveRequest;
+use App\LeaveRequestDocument;
 use App\LeaveType;
 use App\Notifications\LeaveWorkflowNotification;
 use App\Role;
@@ -20,10 +21,12 @@ use App\SuratKeluarCalendarEvent;
 use App\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Mockery;
 use Tests\TestCase;
 
@@ -72,9 +75,14 @@ class LeaveCancellationCleanupTest extends TestCase
         });
         require_once database_path('migrations/2026_03_23_000002_create_leave_management_tables.php');
         require_once database_path('migrations/2026_03_23_000003_add_leave_contact_fields_to_leave_requests_table.php');
+        require_once database_path('migrations/2026_05_15_000001_create_pdf_verifications_table.php');
+        require_once database_path('migrations/2026_08_17_000001_add_travel_leave_to_leave_requests_table.php');
+        require_once database_path('migrations/2026_09_28_000001_add_travel_leave_days_to_leave_requests.php');
         require_once database_path('migrations/2026_12_03_000001_add_cancellation_reason_to_leave_requests.php');
         (new \CreateLeaveManagementTables())->up();
         (new \AddLeaveContactFieldsToLeaveRequestsTable())->up();
+        (new \AddTravelLeaveToLeaveRequestsTable())->up();
+        (new \AddTravelLeaveDaysToLeaveRequests())->up();
         (new \AddCancellationReasonToLeaveRequests())->up();
         Schema::create('surat_keluars', function (Blueprint $table) {
             $table->id();
@@ -98,14 +106,7 @@ class LeaveCancellationCleanupTest extends TestCase
             $table->unsignedBigInteger('updated_by')->nullable();
             $table->timestamps();
         });
-        Schema::create('pdf_verifications', function (Blueprint $table) {
-            $table->id();
-            $table->string('module');
-            $table->string('document_type');
-            $table->unsignedBigInteger('document_id');
-            $table->string('file_path')->nullable();
-            $table->timestamps();
-        });
+        (new \CreatePdfVerificationsTable())->up();
     }
 
     protected function tearDown(): void
@@ -174,6 +175,7 @@ class LeaveCancellationCleanupTest extends TestCase
         Storage::disk('public')->put('pdf-verifications/form-cuti.pdf', 'uji');
         DB::table('pdf_verifications')->insert([
             'module' => 'cuti', 'document_type' => 'formulir_cuti', 'document_id' => $leave->id,
+            'token' => (string) Str::uuid(), 'title' => 'Formulir cuti uji',
             'file_path' => 'pdf-verifications/form-cuti.pdf',
         ]);
 
@@ -308,6 +310,89 @@ class LeaveCancellationCleanupTest extends TestCase
         $this->actingAs($admin)->post(route('cuti.reports.cancel', $leave), ['cancellation_reason' => 'Jadwal dibatalkan.'])->assertRedirect();
         $this->assertSame(3, $balance->fresh()->used_days);
         $this->assertDatabaseMissing('surat_keluar_calendar_events', ['id' => $agenda->id]);
+    }
+
+    /** @dataProvider travelProofOptions */
+    public function test_one_travel_day_can_be_added_to_approved_leave_with_the_same_dates(bool $attachProof): void
+    {
+        Notification::fake();
+        Storage::fake('public');
+        [$employee, $leaveType] = $this->baseData();
+        $leaveType->update(['requires_balance' => true]);
+        $admin = User::create(['name' => 'Admin Kepegawaian']);
+        $admin->roles()->attach(Role::create(['name' => 'admin_kepegawaian', 'display_name' => 'Admin Kepegawaian']));
+        $leave = $this->leaveRequest($employee, $leaveType, null, LeaveRequest::STATUS_APPROVED);
+        $leave->update(['requested_days' => 3, 'approved_days' => 3, 'workday_count' => 3, 'locked_at' => now()]);
+        $leave->approvals()->create(['step_no' => 1, 'role_name' => 'ppk', 'status' => 'approved']);
+        $balance = LeaveBalance::create([
+            'user_id' => $employee->id, 'leave_type_id' => $leaveType->id, 'year' => 2026,
+            'entitlement' => 12, 'used_days' => 3, 'reserved_days' => 2, 'remaining_balance' => 7,
+        ]);
+
+        $url = route('cuti.reports.dates.update', $leave);
+        $changes = ['start_date' => '2026-07-28', 'end_date' => '2026-07-30', 'change_note' => 'Penambahan hari perjalanan.'];
+        $this->actingAs($admin)->putJson($url, $changes + ['grant_travel_leave' => 4])
+            ->assertStatus(422)->assertJsonValidationErrors('grant_travel_leave');
+        $this->assertSame(3, $balance->fresh()->used_days);
+
+        $this->mock(WhatsAppNotificationService::class)->shouldReceive('notifyLeaveRequestStatus')->once()
+            ->withArgs(function ($request, $recipient, $title, $message) use ($employee) {
+                return $request->approvedTravelLeaveDays() === 1 && $recipient->id === $employee->id
+                    && strpos($message, '1 hari cuti perjalanan') !== false;
+            });
+        $grant = $changes + ['_method' => 'PUT', 'grant_travel_leave' => '1'];
+        if ($attachProof) {
+            $grant['travel_leave_proof'] = UploadedFile::fake()->create('bukti-perjalanan.pdf', 30, 'application/pdf');
+        }
+        $this->post($url, $grant)->assertRedirect()->assertSessionHasNoErrors();
+        $this->put($url, $changes + ['grant_travel_leave' => '1'])->assertRedirect()->assertSessionHasNoErrors();
+        $this->put($url, $changes)->assertRedirect()->assertSessionHasNoErrors();
+
+        $leave->refresh();
+        $this->assertSame(LeaveRequest::STATUS_APPROVED, $leave->status);
+        $this->assertSame(['approved'], $leave->approvals()->pluck('status')->all());
+        $this->assertSame(3, $leave->approved_days);
+        $this->assertSame(1, $leave->approvedTravelLeaveDays());
+        $this->assertSame(2, $balance->fresh()->used_days);
+        $this->assertSame(8, $balance->fresh()->remaining_balance);
+        $proofs = $leave->documents()->where('document_type', LeaveRequestDocument::TYPE_TRAVEL_LEAVE_PROOF)->get();
+        $this->assertCount((int) $attachProof, $proofs);
+        if ($attachProof) {
+            $this->assertTrue($proofs->first()->is_verified);
+            Storage::disk('public')->assertExists($proofs->first()->file_path);
+        }
+        $this->assertSame(1, $leave->audits()->count());
+        $this->assertSame(1, $leave->audits()->firstOrFail()->new_values_json['travel_leave_days']);
+        Notification::assertSentToTimes($employee, LeaveWorkflowNotification::class, 1);
+
+        $this->get(route('cuti.reports.excel', ['status' => LeaveRequest::STATUS_APPROVED]))
+            ->assertOk()
+            ->assertSee('Hari Cuti Perjalanan')
+            ->assertSee('<td>3</td><td>1</td>', false);
+        $pdfReport = view('cuti.reports.pdf.requests', ['leaveRequests' => collect([$leave])])->render();
+        $this->assertStringContainsString('Termasuk 1 hari cuti perjalanan', $pdfReport);
+
+        if (!$attachProof) {
+            $this->app->extend('dompdf.wrapper', function ($renderer) {
+                $pdf = Mockery::mock($renderer);
+                $pdf->shouldReceive('loadView')->once()->with('cuti.pdf.decision', Mockery::type('array'))
+                    ->andReturnUsing(function ($view, $data) use ($renderer) {
+                        $html = view($view, $data)->render();
+                        $this->assertStringContainsString('+ 1 hari cuti perjalanan', $html);
+
+                        return $renderer->loadHTML($html);
+                    });
+
+                return $pdf;
+            });
+            $letter = $this->get(route('cuti.surat', $leave))->assertOk()->assertHeader('Content-Type', 'application/pdf');
+            $this->assertStringStartsWith('%PDF-', $letter->getContent());
+        }
+    }
+
+    public function travelProofOptions(): array
+    {
+        return ['without proof' => [false], 'with optional proof' => [true]];
     }
 
     public function test_cancelled_leave_with_stale_pending_approval_cannot_be_processed(): void

@@ -86,26 +86,25 @@ class LeaveRequest extends Model
 
     public function showsTravelLeaveInDocument()
     {
+        return $this->documentTravelLeaveDays() > 0;
+    }
+
+    public function documentTravelLeaveDays(): int
+    {
         if (in_array($this->status, [self::STATUS_APPROVED, self::STATUS_COMPLETED], true)) {
-            return (bool) $this->travel_leave_granted;
+            return $this->approvedTravelLeaveDays();
         }
 
         if (in_array($this->status, [self::STATUS_REJECTED, self::STATUS_CANCELLED], true)) {
-            return false;
+            return 0;
         }
 
-        return (bool) $this->travel_leave_requested;
+        return $this->requestedTravelLeaveDays();
     }
 
     public function documentLeaveBalanceDays()
     {
-        if (!$this->showsTravelLeaveInDocument()) {
-            return $this->regularLeaveDays();
-        }
-
-        return in_array($this->status, [self::STATUS_APPROVED, self::STATUS_COMPLETED], true)
-            ? $this->approvedBalanceDays()
-            : $this->requestedBalanceDays();
+        return max(0, $this->regularLeaveDays() - $this->documentTravelLeaveDays());
     }
 
     public function balanceDaysForCurrentStatus()
