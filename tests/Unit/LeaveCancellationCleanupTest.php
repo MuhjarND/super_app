@@ -7,6 +7,7 @@ use App\Http\Controllers\LeaveReportController;
 use App\LeaveBalance;
 use App\LeaveRequest;
 use App\LeaveType;
+use App\Notifications\LeaveWorkflowNotification;
 use App\Role;
 use App\Services\DocumentQrCodeService;
 use App\Services\IntegratedCalendarService;
@@ -92,6 +93,8 @@ class LeaveCancellationCleanupTest extends TestCase
             $table->unsignedBigInteger('surat_keluar_id')->unique();
             $table->string('type');
             $table->date('start_date');
+            $table->date('end_date')->nullable();
+            $table->unsignedBigInteger('updated_by')->nullable();
             $table->timestamps();
         });
         Schema::create('pdf_verifications', function (Blueprint $table) {
@@ -235,6 +238,70 @@ class LeaveCancellationCleanupTest extends TestCase
             'submitted balance is released' => [LeaveRequest::STATUS_SUBMITTED, 2, 4],
             'verified balance is released' => [LeaveRequest::STATUS_VERIFIED, 2, 4],
         ];
+    }
+
+    public function test_approved_leave_can_be_rescheduled_and_then_cancelled_without_reapproval(): void
+    {
+        Notification::fake();
+        [$employee, $leaveType] = $this->baseData();
+        $leaveType->update(['requires_balance' => true]);
+        $admin = User::create(['name' => 'Admin Kepegawaian']);
+        $admin->roles()->attach(Role::create(['name' => 'admin_kepegawaian', 'display_name' => 'Admin Kepegawaian']));
+        $number = '905/KPTA.W31-A/KP5.3/VII/2026';
+        $leave = $this->leaveRequest($employee, $leaveType, $number, LeaveRequest::STATUS_APPROVED);
+        $leave->update(['requested_days' => 3, 'approved_days' => 3, 'workday_count' => 3, 'locked_at' => now()]);
+        $approval = $leave->approvals()->create(['step_no' => 1, 'role_name' => 'ppk', 'status' => 'approved']);
+        $balance = LeaveBalance::create([
+            'user_id' => $employee->id, 'leave_type_id' => $leaveType->id, 'year' => 2026,
+            'entitlement' => 12, 'used_days' => 6, 'reserved_days' => 1, 'remaining_balance' => 5,
+        ]);
+        $letter = $this->suratKeluar($number);
+        $agenda = SuratKeluarCalendarEvent::create([
+            'surat_keluar_id' => $letter->id, 'type' => 'cuti', 'start_date' => '2026-07-28', 'end_date' => '2026-07-30',
+        ]);
+        $reason = 'Penyesuaian jadwal atas permintaan pegawai.';
+        $this->mock(WhatsAppNotificationService::class)->shouldReceive('notifyLeaveRequestStatus')->once()
+            ->withArgs(function ($request, $recipient, $title, $message, $actor, $note) use ($leave, $employee, $admin, $reason) {
+                return $request->id === $leave->id && $request->status === LeaveRequest::STATUS_APPROVED
+                    && $request->start_date->toDateString() === '2026-08-03'
+                    && $recipient->id === $employee->id && $title === 'Jadwal cuti diperbarui'
+                    && $actor === $admin->name && $note === $reason;
+            });
+
+        $url = route('cuti.reports.dates.update', $leave);
+        $changes = ['start_date' => '2026-08-03', 'end_date' => '2026-08-04', 'change_note' => $reason];
+        $this->actingAs($employee)->put($url, $changes)->assertForbidden();
+        $pending = $this->leaveRequest($employee, $leaveType, null, LeaveRequest::STATUS_VERIFIED);
+        $cancelled = $this->leaveRequest($employee, $leaveType, null, LeaveRequest::STATUS_CANCELLED);
+        $this->actingAs($admin)->put(route('cuti.reports.dates.update', $pending), $changes)->assertForbidden();
+        $this->put(route('cuti.reports.dates.update', $cancelled), $changes)->assertForbidden();
+        $this->putJson($url, array_merge($changes, ['end_date' => '2026-08-19']))
+            ->assertStatus(422)->assertJsonValidationErrors('end_date');
+        $this->assertSame(6, $balance->fresh()->used_days);
+
+        $reportUrl = route('cuti.reports.index');
+        $this->from($reportUrl)->put($url, $changes)->assertRedirect($reportUrl);
+        $this->put($url, $changes)->assertRedirect($reportUrl);
+        $leave->refresh();
+        $this->assertSame(LeaveRequest::STATUS_APPROVED, $leave->status);
+        $this->assertSame($number, $leave->letter_number);
+        $this->assertSame(2, $leave->approved_days);
+        $this->assertSame(['approved'], $leave->approvals()->pluck('status')->all());
+        $this->assertSame('approved', $approval->fresh()->status);
+        $this->assertSame(5, $balance->fresh()->used_days);
+        $this->assertSame(6, $balance->fresh()->remaining_balance);
+        $this->assertSame('2026-08-03', $agenda->fresh()->start_date->toDateString());
+        $this->assertSame('2026-08-04', $agenda->fresh()->end_date->toDateString());
+        $this->assertSame(1, $leave->audits()->where('event', 'dates_updated')->where('note', $reason)->count());
+        Notification::assertSentToTimes($employee, LeaveWorkflowNotification::class, 1);
+
+        $this->mock(WhatsAppNotificationService::class)->shouldReceive('notifyLeaveRequestStatus')
+            ->once()->withArgs(function ($request) {
+                return $request->status === LeaveRequest::STATUS_CANCELLED;
+            });
+        $this->post(route('cuti.reports.cancel', $leave), ['cancellation_reason' => 'Jadwal dibatalkan.'])->assertRedirect();
+        $this->assertSame(3, $balance->fresh()->used_days);
+        $this->assertDatabaseMissing('surat_keluar_calendar_events', ['id' => $agenda->id]);
     }
 
     public function test_cancelled_leave_with_stale_pending_approval_cannot_be_processed(): void

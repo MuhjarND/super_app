@@ -8,6 +8,9 @@
     $cancellableIds = $leaveRequests->getCollection()->filter(function ($leaveRequest) {
         return auth()->user()->can('cancelFromReport', $leaveRequest);
     })->modelKeys();
+    $editableDateIds = $leaveRequests->getCollection()->filter(function ($leaveRequest) {
+        return auth()->user()->can('updateReportedDates', $leaveRequest);
+    })->modelKeys();
 @endphp
 <div class="d-flex justify-content-between align-items-center mb-3">
     <div><h3 class="mb-1">Laporan Pengajuan Cuti</h3><p class="text-muted mb-0">Rekap pengajuan, approval, dan status dokumen final cuti.</p></div>
@@ -62,9 +65,9 @@
                                     @if(in_array($leaveRequest->status, ['approved','rejected']))
                                         <a href="{{ route('cuti.surat', $leaveRequest) }}" target="_blank" class="app-icon-btn file" title="Buka PDF cuti"><i class="fas fa-file-alt"></i></a>
                                     @endif
-                                    @if($canEditLeaveDates)
+                                    @if(in_array($leaveRequest->id, $editableDateIds, true))
                                         <button type="button" class="app-icon-btn edit js-edit-reported-dates"
-                                            title="Edit tanggal pengambilan cuti"
+                                            title="Ubah tanggal cuti" aria-label="Ubah tanggal cuti {{ optional($leaveRequest->user)->name }}"
                                             data-toggle="modal" data-target="#reportedDatesModal"
                                             data-update-url="{{ route('cuti.reports.dates.update', $leaveRequest) }}"
                                             data-leave-request-id="{{ $leaveRequest->id }}"
@@ -85,7 +88,7 @@
                                             data-period="{{ $leaveRequest->period_label }}">
                                             <i class="fas fa-ban" aria-hidden="true"></i>
                                         </button>
-                                    @elseif(!in_array($leaveRequest->status, ['approved','rejected']) && !$canEditLeaveDates)
+                                    @elseif(!in_array($leaveRequest->status, ['approved','rejected']) && !in_array($leaveRequest->id, $editableDateIds, true))
                                         <span class="text-muted">-</span>
                                     @endif
                                 </div>
@@ -101,7 +104,7 @@
     <div class="card-footer clearfix">{{ $leaveRequests->links() }}</div>
 </div>
 
-@if($canEditLeaveDates)
+@if($editableDateIds)
 <div class="modal fade" id="reportedDatesModal" tabindex="-1" aria-labelledby="reportedDatesModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
@@ -136,7 +139,12 @@
                         <label for="reportedDatesNote">Alasan Perubahan</label>
                         <textarea name="change_note" id="reportedDatesNote" class="form-control @error('change_note') is-invalid @enderror" rows="3" maxlength="500" required>{{ old('change_note') }}</textarea>
                         @error('change_note')<div class="invalid-feedback">{{ $message }}</div>@enderror
-                        <small class="text-muted">Jumlah hari efektif dan saldo cuti akan dihitung ulang otomatis.</small>
+                    <small class="form-text text-muted">
+                        Jumlah hari efektif dan saldo cuti akan dihitung ulang otomatis.
+                        @unless(auth()->user()->isSuperAdmin())
+                            Jadwal baru langsung berlaku dan pegawai akan diberi tahu.
+                        @endunless
+                    </small>
                     </div>
                 </div>
                 <div class="modal-footer">
@@ -205,7 +213,7 @@
 @endif
 @endsection
 
-@if($canEditLeaveDates)
+@if($editableDateIds)
 @push('scripts')
 <script>
     $(function () {

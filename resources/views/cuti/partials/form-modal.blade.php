@@ -16,6 +16,7 @@
             action="{{ $isEdit ? '#' : route($isRepresented ? 'cuti.represent.store' : 'cuti.store') }}"
             method="POST"
             enctype="multipart/form-data"
+            data-leave-balance-check="{{ route('cuti.balance.check') }}"
         >
                 @csrf
                 @if($isEdit)
@@ -101,6 +102,10 @@
                             <label>Tanggal Selesai</label>
                             <input type="date" name="end_date" class="form-control" value="{{ $restoreInput ? old('end_date') : '' }}" required>
                         </div>
+                    </div>
+
+                    <div role="status">
+                        <div class="alert alert-warning d-none" data-leave-balance-warning></div>
                     </div>
 
                     <div class="form-group">

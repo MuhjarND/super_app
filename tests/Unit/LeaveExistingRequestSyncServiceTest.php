@@ -6,6 +6,7 @@ use App\LeaveBalance;
 use App\LeaveHoliday;
 use App\LeaveRequest;
 use App\LeaveType;
+use App\Role;
 use App\User;
 use App\Services\LeaveExistingRequestSyncService;
 use Illuminate\Database\Schema\Blueprint;
@@ -156,6 +157,7 @@ class LeaveExistingRequestSyncServiceTest extends TestCase
         $balance = $this->createBalance($leaveType, 0, 2);
         $this->createCollectiveLeave();
         $actor = (new User())->forceFill(['id' => 99, 'name' => 'Superadmin']);
+        $actor->setRelation('roles', collect([new Role(['name' => 'super_admin'])]));
 
         app(LeaveExistingRequestSyncService::class)->updateRequestDates(
             $leaveRequest,

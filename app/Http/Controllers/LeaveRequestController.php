@@ -198,6 +198,34 @@ class LeaveRequestController extends Controller
         return response()->json(['year' => $year, 'balances' => $balances], 200, ['Cache-Control' => 'private, no-store']);
     }
 
+    public function checkBalance(Request $request)
+    {
+        $this->abortIfUnauthorized();
+        abort_unless($this->moduleReady() && Schema::hasTable('leave_balances'), 503);
+        if ($request->filled('employee_id')) {
+            $this->authorize('submitOnBehalf', LeaveRequest::class);
+        }
+
+        $data = $request->validate([
+            'employee_id' => 'nullable|integer|min:1',
+            'leave_type_id' => 'required|integer',
+            'start_date' => 'required|date_format:Y-m-d',
+            'end_date' => 'required|date_format:Y-m-d|after_or_equal:start_date',
+            'travel_leave_requested' => 'nullable|boolean',
+            'travel_leave_days' => 'nullable|required_if:travel_leave_requested,1|integer|min:1|max:365',
+        ]);
+        $employee = isset($data['employee_id'])
+            ? $this->representedEmployees($request->user())->findOrFail($data['employee_id'])
+            : $request->user();
+        $leaveType = $this->requestableLeaveTypes()->findOrFail($data['leave_type_id']);
+        $leaveRequest = new LeaveRequest($data);
+        $leaveRequest->setRelation('user', $employee)->setRelation('leaveType', $leaveType);
+        $leaveRequest->requested_days = $this->validator->validateRequestedDates($leaveRequest);
+        $this->validator->validateRequestedBalance($leaveRequest);
+
+        return response()->noContent(204, ['Cache-Control' => 'private, no-store']);
+    }
+
     private function requestableLeaveTypes()
     {
         return LeaveType::where('status', 'active')

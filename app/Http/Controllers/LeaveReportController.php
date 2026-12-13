@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Events\LeaveRequestStatusChanged;
 use App\LeaveBalance;
 use App\LeaveRequest;
 use App\LeaveType;
@@ -12,6 +13,7 @@ use App\Services\LeaveExistingRequestSyncService;
 use Barryvdh\DomPDF\Facade as PDF;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 
@@ -132,14 +134,12 @@ class LeaveReportController extends Controller
         }
 
         [$leaveRequests, $filters, $leaveTypes, $units] = $this->buildRequestReport($request);
-        $canEditLeaveDates = auth()->user()->isSuperAdmin();
-
-        return view('cuti.reports.index', compact('leaveRequests', 'filters', 'leaveTypes', 'units', 'canEditLeaveDates'));
+        return view('cuti.reports.index', compact('leaveRequests', 'filters', 'leaveTypes', 'units'));
     }
 
     public function updateReportedDates(Request $request, LeaveRequest $leaveRequest, LeaveExistingRequestSyncService $syncService)
     {
-        abort_unless(auth()->check() && auth()->user()->isSuperAdmin(), 403);
+        $this->authorize('updateReportedDates', $leaveRequest);
         abort_unless($this->moduleReady(), 503);
 
         $validated = $request->validate([
@@ -152,19 +152,39 @@ class LeaveReportController extends Controller
             'change_note' => 'alasan perubahan',
         ]);
 
-        $syncService->updateRequestDates(
-            $leaveRequest,
-            $validated['start_date'],
-            $validated['end_date'],
-            auth()->user(),
-            $validated['change_note']
-        );
+        $actor = $request->user();
+        $updated = DB::transaction(function () use ($leaveRequest, $validated, $actor, $syncService) {
+            User::whereKey($leaveRequest->user_id)->lockForUpdate()->firstOrFail();
+
+            return $syncService->updateRequestDates(
+                $leaveRequest,
+                $validated['start_date'],
+                $validated['end_date'],
+                $actor,
+                $validated['change_note']
+            );
+        });
+
+        if (!$updated->wasChanged(['start_date', 'end_date'])) {
+            return back()->with('success', 'Tanggal cuti masih sama.');
+        }
+
+        if (in_array($updated->status, [LeaveRequest::STATUS_APPROVED, LeaveRequest::STATUS_COMPLETED], true)) {
+            event(new LeaveRequestStatusChanged(
+                $updated,
+                $actor,
+                $updated->status,
+                $updated->status,
+                LeaveRequestStatusChanged::DATES_UPDATED,
+                $validated['change_note']
+            ));
+        }
 
         return back()->with('success', sprintf(
             'Tanggal cuti %s berhasil diubah menjadi %s sampai %s.',
-            optional($leaveRequest->user)->name ?: 'pegawai',
-            date('d-m-Y', strtotime($validated['start_date'])),
-            date('d-m-Y', strtotime($validated['end_date']))
+            optional($updated->user)->name ?: 'pegawai',
+            $updated->start_date->format('d-m-Y'),
+            $updated->end_date->format('d-m-Y')
         ));
     }
 

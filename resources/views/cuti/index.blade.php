@@ -613,6 +613,52 @@
             });
         }
 
+        function checkRequestedBalance(form) {
+            var previousRequest = form.data('leaveBalanceCheck');
+            if (previousRequest) {
+                previousRequest.abort();
+            }
+
+            var warning = form.find('[data-leave-balance-warning]');
+            warning.addClass('d-none').empty();
+            var employee = form.find('[name="employee_id"]');
+            var data = {
+                leave_type_id: form.find('[name="leave_type_id"]').val(),
+                start_date: form.find('[name="start_date"]').val(),
+                end_date: form.find('[name="end_date"]').val()
+            };
+            if (!data.leave_type_id || !data.start_date || !data.end_date || data.end_date < data.start_date || (employee.length && !employee.val())) {
+                return;
+            }
+            if (employee.length) {
+                data.employee_id = employee.val();
+            }
+            if (form.find('[name="travel_leave_requested"]').is(':checked')) {
+                var travelDays = form.find('[name="travel_leave_days"]')[0];
+                if (!travelDays.value || !travelDays.validity.valid) {
+                    return;
+                }
+                data.travel_leave_requested = 1;
+                data.travel_leave_days = travelDays.value;
+            }
+
+            var request = $.ajax({
+                url: form.attr('data-leave-balance-check'),
+                data: data,
+                dataType: 'json',
+                cache: false
+            }).fail(function (response, status) {
+                if (status === 'abort') {
+                    return;
+                }
+                var errors = (response.responseJSON || {}).errors || {};
+                var messages = errors.start_date || errors.end_date || errors.travel_leave_days;
+                warning.text(messages ? messages[0] : 'Saldo cuti gagal diperiksa. Saldo akan diperiksa kembali saat pengajuan dikirim.')
+                    .removeClass('d-none');
+            });
+            form.data('leaveBalanceCheck', request);
+        }
+
         function escapeHtml(value) {
             return String(value || '').replace(/[&<>"']/g, function (char) {
                 return ({
@@ -775,6 +821,11 @@
 
         $('#representLeaveRequestModal').on('show.bs.modal', refreshRepresentedBalance);
         representedForm.on('change', '[name="employee_id"], [name="start_date"]', refreshRepresentedBalance);
+        $('form[data-leave-balance-check]').on('change', '[name="employee_id"], [name="leave_type_id"], [name="start_date"], [name="end_date"], [name="travel_leave_requested"], [name="travel_leave_days"]', function () {
+            checkRequestedBalance($(this).closest('form'));
+        }).closest('.modal').on('show.bs.modal', function () {
+            checkRequestedBalance($(this).find('[data-leave-balance-check]'));
+        });
 
         if (oldMode === 'edit' && oldLeaveId) {
             fillEditModal({

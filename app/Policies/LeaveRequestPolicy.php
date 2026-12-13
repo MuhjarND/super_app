@@ -42,4 +42,16 @@ class LeaveRequestPolicy
                 LeaveRequest::STATUS_CHANGED, LeaveRequest::STATUS_DEFERRED,
             ], true);
     }
+
+    public function updateReportedDates(User $user, LeaveRequest $leaveRequest): bool
+    {
+        if ($leaveRequest->status === LeaveRequest::STATUS_CANCELLED) {
+            return false;
+        }
+
+        return $user->isSuperAdmin()
+            || ($leaveRequest->status === LeaveRequest::STATUS_APPROVED
+                && $user->hasRole('admin_kepegawaian')
+                && $user->canAccessLeaveReports());
+    }
 }

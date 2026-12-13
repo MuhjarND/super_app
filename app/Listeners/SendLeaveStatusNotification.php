@@ -52,8 +52,8 @@ class SendLeaveStatusNotification
                 $requesterPayload['title'],
                 $requesterPayload['message'],
                 optional($event->actor)->name,
-                $leaveRequest->cancellation_reason
-                    ?: (optional($leaveRequest->approvals->where('status', 'rejected')->sortByDesc('id')->first())->note ?: $leaveRequest->revision_note)
+                $event->note ?? ($leaveRequest->cancellation_reason
+                    ?: (optional($leaveRequest->approvals->where('status', 'rejected')->sortByDesc('id')->first())->note ?: $leaveRequest->revision_note))
             );
         }
 
@@ -82,6 +82,13 @@ class SendLeaveStatusNotification
 
     protected function buildRequesterPayload($leaveRequest, $eventName)
     {
+        if ($eventName === LeaveRequestStatusChanged::DATES_UPDATED) {
+            return [
+                'title' => 'Jadwal cuti diperbarui',
+                'message' => 'Jadwal cuti Bapak/Ibu diubah menjadi ' . $leaveRequest->period_label . '. Perubahan jadwal sudah berlaku.',
+            ];
+        }
+
         if ($eventName === 'approved' && $leaveRequest->status === 'verified') {
             return [
                 'title' => 'Pengajuan cuti telah diverifikasi',

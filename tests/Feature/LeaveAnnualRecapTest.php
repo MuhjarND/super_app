@@ -3,12 +3,15 @@
 namespace Tests\Feature;
 
 use App\LeaveBalance;
+use App\LeaveRequest;
 use App\LeaveType;
 use App\Role;
 use App\Services\LeaveBalanceService;
+use App\Services\LeaveValidationService;
 use App\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
 class LeaveAnnualRecapTest extends TestCase
@@ -217,5 +220,44 @@ class LeaveAnnualRecapTest extends TestCase
         $user->setRelation('activeJabatanDelegations', collect());
 
         return $user;
+    }
+
+    public function test_selected_leave_dates_warn_when_the_employees_balance_is_insufficient(): void
+    {
+        require_once database_path('migrations/2024_01_01_000001_create_roles_table.php');
+        (new \CreateRolesTable())->up();
+        $employee = $this->balancePreviewUser('pegawai');
+        $admin = $this->balancePreviewUser('admin');
+        $employee->roles()->attach(Role::create(['name' => 'pegawai', 'display_name' => 'Pegawai']));
+        $admin->roles()->attach(Role::create(['name' => 'admin_kepegawaian', 'display_name' => 'Admin Kepegawaian']));
+        $annual = LeaveType::create(['code' => LeaveType::CODE_TAHUNAN, 'name' => 'Cuti Tahunan', 'requires_balance' => true]);
+        LeaveBalance::create([
+            'user_id' => $employee->id, 'leave_type_id' => $annual->id, 'year' => 2026,
+            'entitlement' => 12, 'used_days' => 8, 'reserved_days' => 2, 'remaining_balance' => 2,
+        ]);
+
+        // Jumat sampai Selasa mencakup tiga hari kerja.
+        $dates = ['leave_type_id' => $annual->id, 'start_date' => '2026-12-11', 'end_date' => '2026-12-15'];
+        $message = 'Saldo cuti tidak mencukupi. Pengajuan membutuhkan 3 hari, sedangkan saldo tersedia 2 hari.';
+        $this->actingAs($employee)->getJson(route('cuti.balance.check', $dates))
+            ->assertStatus(422)->assertJsonPath('errors.start_date.0', $message);
+        $this->getJson(route('cuti.balance.check', $dates + ['travel_leave_requested' => 1, 'travel_leave_days' => 1]))
+            ->assertNoContent();
+
+        $represented = route('cuti.balance.check', $dates + ['employee_id' => $employee->id]);
+        $this->getJson($represented)->assertForbidden();
+        $this->actingAs($admin)->getJson($represented)->assertStatus(422)->assertJsonPath('errors.start_date.0', $message);
+        $this->getJson(route('cuti.balance.check', $dates))->assertNoContent();
+        $this->assertSame(1, LeaveBalance::count());
+        $this->assertSame(2, LeaveBalance::first()->reserved_days);
+
+        $leaveRequest = new LeaveRequest($dates);
+        $leaveRequest->setRelation('user', $employee)->setRelation('leaveType', $annual);
+        try {
+            app(LeaveValidationService::class)->validateForSubmit($leaveRequest);
+            $this->fail('Pengajuan dengan saldo kurang harus ditolak saat dikirim.');
+        } catch (ValidationException $exception) {
+            $this->assertSame([$message], $exception->errors()['start_date']);
+        }
     }
 }

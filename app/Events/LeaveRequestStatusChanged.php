@@ -10,7 +10,23 @@ use Illuminate\Queue\SerializesModels;
 class LeaveRequestStatusChanged
 {
     use Dispatchable, SerializesModels;
-    public $leaveRequest; public $actor; public $oldStatus; public $newStatus; public $eventName;
-    public function __construct(LeaveRequest $leaveRequest, User $actor, $oldStatus, $newStatus, $eventName)
-    { $this->leaveRequest = $leaveRequest; $this->actor = $actor; $this->oldStatus = $oldStatus; $this->newStatus = $newStatus; $this->eventName = $eventName; }
+
+    public const DATES_UPDATED = 'dates_updated';
+
+    public $leaveRequest;
+    public $actor;
+    public $oldStatus;
+    public $newStatus;
+    public $eventName;
+    public $note;
+
+    public function __construct(LeaveRequest $leaveRequest, User $actor, $oldStatus, $newStatus, $eventName, ?string $note = null)
+    {
+        $this->leaveRequest = $leaveRequest;
+        $this->actor = $actor;
+        $this->oldStatus = $oldStatus;
+        $this->newStatus = $newStatus;
+        $this->eventName = $eventName;
+        $this->note = $note;
+    }
 }

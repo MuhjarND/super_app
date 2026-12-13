@@ -2,13 +2,16 @@
 
 namespace App\Services;
 
+use App\Events\LeaveRequestStatusChanged;
 use App\LeaveBalance;
 use App\LeaveAuditTrail;
 use App\LeaveRequest;
+use App\SuratKeluarCalendarEvent;
 use App\User;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 
@@ -110,12 +113,17 @@ class LeaveExistingRequestSyncService
     {
         return DB::transaction(function () use ($leaveRequest, $startDate, $endDate, $actor, $note) {
             $request = LeaveRequest::with('leaveType')->lockForUpdate()->findOrFail($leaveRequest->id);
+            Gate::forUser($actor)->authorize('updateReportedDates', $request);
             $start = Carbon::parse($startDate)->startOfDay();
             $end = Carbon::parse($endDate)->startOfDay();
             $oldStart = optional($request->start_date)->toDateString();
             $oldEnd = optional($request->end_date)->toDateString();
             $oldYear = optional($request->start_date)->year;
             $oldDays = $request->regularLeaveDays();
+
+            if ($start->toDateString() === $oldStart && $end->toDateString() === $oldEnd) {
+                return $request;
+            }
 
             if ($oldYear && (int) $oldYear !== (int) $start->year) {
                 throw ValidationException::withMessages([
@@ -127,6 +135,12 @@ class LeaveExistingRequestSyncService
             if ($newDays < 1) {
                 throw ValidationException::withMessages([
                     'end_date' => 'Rentang tanggal baru tidak memiliki hari cuti efektif setelah hari libur dan cuti bersama dikeluarkan.',
+                ]);
+            }
+
+            if ($request->approvedTravelLeaveDays() > $newDays) {
+                throw ValidationException::withMessages([
+                    'end_date' => 'Durasi cuti baru tidak boleh lebih pendek dari jumlah hari cuti perjalanan yang sudah disetujui.',
                 ]);
             }
 
@@ -182,11 +196,19 @@ class LeaveExistingRequestSyncService
 
             $this->adjustBalance($request, $difference);
 
+            if ($request->letter_number && Schema::hasTable('surat_keluar_calendar_events')) {
+                SuratKeluarCalendarEvent::where('type', 'cuti')
+                    ->whereHas('suratKeluar', function ($query) use ($request) {
+                        $query->where('nomor_surat', $request->letter_number);
+                    })
+                    ->update(['start_date' => $start->toDateString(), 'end_date' => $end->toDateString(), 'updated_by' => $actor->id]);
+            }
+
             if (Schema::hasTable('leave_audit_trails')) {
                 LeaveAuditTrail::create([
                     'leave_request_id' => $request->id,
                     'actor_id' => $actor->id,
-                    'event' => 'dates_updated_by_superadmin',
+                    'event' => LeaveRequestStatusChanged::DATES_UPDATED,
                     'old_values_json' => ['start_date' => $oldStart, 'end_date' => $oldEnd, 'days' => $oldDays],
                     'new_values_json' => ['start_date' => $start->toDateString(), 'end_date' => $end->toDateString(), 'days' => $newDays],
                     'note' => trim((string) $note),
@@ -196,7 +218,7 @@ class LeaveExistingRequestSyncService
                 ]);
             }
 
-            return $request->fresh('leaveType');
+            return $request;
         });
     }
 

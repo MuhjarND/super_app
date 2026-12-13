@@ -36,30 +36,12 @@ class LeaveValidationService
             ]);
         }
 
-        $requestedDays = $this->countLeaveDays($leaveRequest->start_date, $leaveRequest->end_date, $leaveType);
-        if ($requestedDays < 1) {
-            throw ValidationException::withMessages([
-                'end_date' => 'Rentang tanggal yang dipilih tidak memiliki hari cuti efektif setelah hari libur dan cuti bersama dikeluarkan.',
-            ]);
-        }
-        if ($leaveRequest->requestedTravelLeaveDays() > $requestedDays) {
-            throw ValidationException::withMessages([
-                'travel_leave_days' => 'Jumlah hari cuti perjalanan tidak boleh melebihi total hari cuti efektif.',
-            ]);
-        }
+        $requestedDays = $this->validateRequestedDates($leaveRequest);
         $leaveRequest->workday_count = $requestedDays;
         $leaveRequest->requested_days = $requestedDays;
 
         $this->validateServiceYears($leaveRequest, $user, $leaveType, $leaveRequest->start_date);
-        $this->validateBalance(
-            $user,
-            $leaveType,
-            $leaveRequest->requestedBalanceDays(),
-            $leaveRequest->start_date,
-            $leaveRequest->travel_leave_requested,
-            $requestedDays,
-            $leaveRequest->requestedTravelLeaveDays()
-        );
+        $this->validateRequestedBalance($leaveRequest);
         $childNumberContext = !is_null(optional($user)->jumlah_anak)
             ? ((int) $user->jumlah_anak + 1)
             : null;
@@ -77,6 +59,23 @@ class LeaveValidationService
     public function countLeaveDays($startDate, $endDate, LeaveType $leaveType)
     {
         return $this->dateService->countEffectiveDates($startDate, $endDate, $leaveType);
+    }
+
+    public function validateRequestedDates(LeaveRequest $leaveRequest): int
+    {
+        $requestedDays = $this->countLeaveDays($leaveRequest->start_date, $leaveRequest->end_date, $leaveRequest->leaveType);
+        if ($requestedDays < 1) {
+            throw ValidationException::withMessages([
+                'end_date' => 'Rentang tanggal yang dipilih tidak memiliki hari cuti efektif setelah hari libur dan cuti bersama dikeluarkan.',
+            ]);
+        }
+        if ($leaveRequest->requestedTravelLeaveDays() > $requestedDays) {
+            throw ValidationException::withMessages([
+                'travel_leave_days' => 'Jumlah hari cuti perjalanan tidak boleh melebihi total hari cuti efektif.',
+            ]);
+        }
+
+        return $requestedDays;
     }
 
     public function countCalendarDays($startDate, $endDate)
@@ -190,30 +189,28 @@ class LeaveValidationService
             || str_contains($purpose, 'kelahiran anak ke-4');
     }
 
-    protected function validateBalance(User $user, LeaveType $leaveType, $requestedDays, $startDate, $includesTravelLeave = false, $totalDays = null, $travelDays = 0)
+    public function validateRequestedBalance(LeaveRequest $leaveRequest): void
     {
+        $leaveType = $leaveRequest->leaveType;
         if (!$leaveType->requires_balance) {
             return;
         }
-        $start = $this->normalizeDate($startDate);
-        if (!$start) {
-            throw ValidationException::withMessages(['start_date' => 'Tanggal mulai cuti wajib diisi.']);
-        }
 
-        $balance = $this->balanceService->getBalanceSnapshot($user, $leaveType, $start->year);
-        if (($balance['remaining_balance'] ?? 0) < $requestedDays) {
-            $message = $includesTravelLeave
+        $remainingDays = $this->balanceService->previewRemainingBalance($leaveRequest->user, $leaveType, $leaveRequest->start_date->year);
+        $requestedDays = $leaveRequest->requestedBalanceDays();
+        if ($remainingDays < $requestedDays) {
+            $message = $leaveRequest->travel_leave_requested
                 ? sprintf(
                     'Saldo cuti tidak mencukupi. Total pengajuan %d hari terdiri dari %d hari pemotongan saldo + %d hari cuti perjalanan, sedangkan saldo tersedia %d hari.',
-                    (int) $totalDays,
+                    $leaveRequest->requestedTotalDays(),
                     $requestedDays,
-                    (int) $travelDays,
-                    (int) ($balance['remaining_balance'] ?? 0)
+                    $leaveRequest->requestedTravelLeaveDays(),
+                    $remainingDays
                 )
                 : sprintf(
-                    'Saldo cuti tidak mencukupi. Pengajuan membutuhkan %d hari kerja, sedangkan saldo tersedia %d hari.',
+                    'Saldo cuti tidak mencukupi. Pengajuan membutuhkan %d hari, sedangkan saldo tersedia %d hari.',
                     $requestedDays,
-                    (int) ($balance['remaining_balance'] ?? 0)
+                    $remainingDays
                 );
             throw ValidationException::withMessages(['start_date' => $message]);
         }

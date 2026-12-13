@@ -16,7 +16,7 @@ class RecordLeaveAuditTrail
                 : 'Pengajuan cuti disubmit.';
             $this->createAudit($event->leaveRequest->id, $event->actor->id, 'submitted', null, ['status' => $event->leaveRequest->status], $note);
         }
-        if ($event instanceof LeaveRequestStatusChanged) {
+        if ($event instanceof LeaveRequestStatusChanged && $event->eventName !== LeaveRequestStatusChanged::DATES_UPDATED) {
             $note = $event->eventName === 'cancelled' ? $event->leaveRequest->cancellation_reason : null;
             $this->createAudit($event->leaveRequest->id, $event->actor->id, $event->eventName, ['status' => $event->oldStatus], ['status' => $event->newStatus], $note);
         }
