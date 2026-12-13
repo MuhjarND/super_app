@@ -51,7 +51,6 @@ class LeaveRequestPolicy
 
         return $user->isSuperAdmin()
             || ($leaveRequest->status === LeaveRequest::STATUS_APPROVED
-                && $user->hasRole('admin_kepegawaian')
-                && $user->canAccessLeaveReports());
+                && $user->canSubmitLeaveOnBehalf());
     }
 }

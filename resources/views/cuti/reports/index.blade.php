@@ -63,11 +63,13 @@
                             <td class="app-action-cell">
                                 <div class="app-action-group">
                                     @if(in_array($leaveRequest->status, ['approved','rejected']))
-                                        <a href="{{ route('cuti.surat', $leaveRequest) }}" target="_blank" class="app-icon-btn file" title="Buka PDF cuti"><i class="fas fa-file-alt"></i></a>
+                                        @can('view', $leaveRequest)
+                                            <a href="{{ route('cuti.surat', $leaveRequest) }}" target="_blank" class="app-icon-btn file" title="Buka PDF cuti"><i class="fas fa-file-alt"></i></a>
+                                        @endcan
                                     @endif
                                     @if(in_array($leaveRequest->id, $editableDateIds, true))
-                                        <button type="button" class="app-icon-btn edit js-edit-reported-dates"
-                                            title="Ubah tanggal cuti" aria-label="Ubah tanggal cuti {{ optional($leaveRequest->user)->name }}"
+                                        <button type="button" class="btn btn-primary btn-sm text-nowrap js-edit-reported-dates"
+                                            aria-label="Ubah tanggal cuti {{ optional($leaveRequest->user)->name }}"
                                             data-toggle="modal" data-target="#reportedDatesModal"
                                             data-update-url="{{ route('cuti.reports.dates.update', $leaveRequest) }}"
                                             data-leave-request-id="{{ $leaveRequest->id }}"
@@ -75,7 +77,7 @@
                                             data-leave-type-name="{{ optional($leaveRequest->leaveType)->name }}"
                                             data-start-date="{{ optional($leaveRequest->start_date)->toDateString() }}"
                                             data-end-date="{{ optional($leaveRequest->end_date)->toDateString() }}">
-                                            <i class="fas fa-calendar-alt"></i>
+                                            <i class="fas fa-calendar-alt mr-1" aria-hidden="true"></i> Ubah tanggal
                                         </button>
                                     @endif
                                     @if(in_array($leaveRequest->id, $cancellableIds, true))

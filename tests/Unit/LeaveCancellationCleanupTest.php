@@ -4,6 +4,7 @@ namespace Tests\Unit;
 
 use App\Http\Controllers\LeaveApprovalController;
 use App\Http\Controllers\LeaveReportController;
+use App\Jabatan;
 use App\LeaveBalance;
 use App\LeaveRequest;
 use App\LeaveType;
@@ -247,6 +248,8 @@ class LeaveCancellationCleanupTest extends TestCase
         $leaveType->update(['requires_balance' => true]);
         $admin = User::create(['name' => 'Admin Kepegawaian']);
         $admin->roles()->attach(Role::create(['name' => 'admin_kepegawaian', 'display_name' => 'Admin Kepegawaian']));
+        $officer = User::create(['name' => 'Kasubag Kepegawaian']);
+        $officer->setRelation('jabatan', new Jabatan(['kode' => 'KASUBAG_KEPEG']));
         $number = '905/KPTA.W31-A/KP5.3/VII/2026';
         $leave = $this->leaveRequest($employee, $leaveType, $number, LeaveRequest::STATUS_APPROVED);
         $leave->update(['requested_days' => 3, 'approved_days' => 3, 'workday_count' => 3, 'locked_at' => now()]);
@@ -261,11 +264,11 @@ class LeaveCancellationCleanupTest extends TestCase
         ]);
         $reason = 'Penyesuaian jadwal atas permintaan pegawai.';
         $this->mock(WhatsAppNotificationService::class)->shouldReceive('notifyLeaveRequestStatus')->once()
-            ->withArgs(function ($request, $recipient, $title, $message, $actor, $note) use ($leave, $employee, $admin, $reason) {
+            ->withArgs(function ($request, $recipient, $title, $message, $actor, $note) use ($leave, $employee, $officer, $reason) {
                 return $request->id === $leave->id && $request->status === LeaveRequest::STATUS_APPROVED
                     && $request->start_date->toDateString() === '2026-08-03'
                     && $recipient->id === $employee->id && $title === 'Jadwal cuti diperbarui'
-                    && $actor === $admin->name && $note === $reason;
+                    && $actor === $officer->name && $note === $reason;
             });
 
         $url = route('cuti.reports.dates.update', $leave);
@@ -273,7 +276,10 @@ class LeaveCancellationCleanupTest extends TestCase
         $this->actingAs($employee)->put($url, $changes)->assertForbidden();
         $pending = $this->leaveRequest($employee, $leaveType, null, LeaveRequest::STATUS_VERIFIED);
         $cancelled = $this->leaveRequest($employee, $leaveType, null, LeaveRequest::STATUS_CANCELLED);
-        $this->actingAs($admin)->put(route('cuti.reports.dates.update', $pending), $changes)->assertForbidden();
+        $this->actingAs($officer);
+        $report = app(LeaveReportController::class)->index(Request::create(route('cuti.reports.index')));
+        $this->assertSame([$leave->id], $report->getData()['leaveRequests']->getCollection()->modelKeys());
+        $this->put(route('cuti.reports.dates.update', $pending), $changes)->assertForbidden();
         $this->put(route('cuti.reports.dates.update', $cancelled), $changes)->assertForbidden();
         $this->putJson($url, array_merge($changes, ['end_date' => '2026-08-19']))
             ->assertStatus(422)->assertJsonValidationErrors('end_date');
@@ -299,7 +305,7 @@ class LeaveCancellationCleanupTest extends TestCase
             ->once()->withArgs(function ($request) {
                 return $request->status === LeaveRequest::STATUS_CANCELLED;
             });
-        $this->post(route('cuti.reports.cancel', $leave), ['cancellation_reason' => 'Jadwal dibatalkan.'])->assertRedirect();
+        $this->actingAs($admin)->post(route('cuti.reports.cancel', $leave), ['cancellation_reason' => 'Jadwal dibatalkan.'])->assertRedirect();
         $this->assertSame(3, $balance->fresh()->used_days);
         $this->assertDatabaseMissing('surat_keluar_calendar_events', ['id' => $agenda->id]);
     }

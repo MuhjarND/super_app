@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Http\Controllers\MobileModuleMenuController;
 use App\Jabatan;
+use App\LeaveRequest;
 use App\Role;
 use App\Services\MobileNotificationBadgeService;
 use App\Services\ModuleSettingService;
@@ -165,13 +166,18 @@ class ModuleManagementMenuTest extends TestCase
         $dailyOfficial->setRelation('activeJabatanDelegations', collect([$plh]));
 
         $url = route('cuti.index', ['open' => 'represent']);
+        $approved = new LeaveRequest(['status' => LeaveRequest::STATUS_APPROVED]);
+        $verified = new LeaveRequest(['status' => LeaveRequest::STATUS_VERIFIED]);
         foreach ([$this->user('admin_kepegawaian'), $definitiveOfficial, $actingOfficial] as $user) {
             $this->assertContains($url, array_column($this->mobileMenu($user, 'cuti')['items'], 'url'));
             $this->assertStringContainsString('href="' . $url . '"', $this->renderSidebar($user, 'cuti'));
+            $this->assertTrue($user->can('updateReportedDates', $approved));
+            $this->assertFalse($user->can('updateReportedDates', $verified));
         }
         foreach ([$this->user('pegawai'), $this->user('satker'), $this->user('verifikator_dokumen'), $dailyOfficial] as $user) {
             $this->assertNotContains($url, array_column($this->mobileMenu($user, 'cuti')['items'], 'url'));
             $this->assertStringNotContainsString('href="' . $url . '"', $this->renderSidebar($user, 'cuti'));
+            $this->assertFalse($user->can('updateReportedDates', $approved));
         }
     }
 

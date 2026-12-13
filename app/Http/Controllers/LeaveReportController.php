@@ -354,7 +354,13 @@ class LeaveReportController extends Controller
         $query = LeaveRequest::with(['user.unit', 'leaveType', 'approvals.approver']);
 
         if (!$this->canSeeAll()) {
-            $query->where('user_id', auth()->id());
+            $user = auth()->user();
+            $query->where(function ($scope) use ($user) {
+                $scope->where('user_id', $user->id);
+                if ($user->canSubmitLeaveOnBehalf()) {
+                    $scope->orWhere('status', LeaveRequest::STATUS_APPROVED);
+                }
+            });
         }
 
         if ($request->filled('status')) {
