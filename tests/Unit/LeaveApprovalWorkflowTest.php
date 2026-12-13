@@ -3,6 +3,7 @@
 namespace Tests\Unit;
 
 use App\LeaveAuditTrail;
+use App\Http\Controllers\LeaveRequestController;
 use App\LeaveRequest;
 use App\LeaveType;
 use App\Role;
@@ -193,7 +194,10 @@ class LeaveApprovalWorkflowTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_personnel_admin_submits_for_an_employee_and_completes_only_verification(): void
+    /**
+     * @dataProvider personnelApplicants
+     */
+    public function test_personnel_admin_submits_for_an_employee_and_completes_only_verification(string $authority): void
     {
         $this->withoutMiddleware();
         Storage::fake('public');
@@ -205,7 +209,14 @@ class LeaveApprovalWorkflowTest extends TestCase
             'atasan_langsung_id' => $supervisorId,
             'pejabat_berwenang_id' => $finalApproverId,
         ]));
-        $admin->roles()->attach(Role::create(['name' => 'admin_kepegawaian', 'display_name' => 'Admin Kepegawaian']));
+        if ($authority === 'admin_kepegawaian') {
+            $admin->roles()->attach(Role::create(['name' => 'admin_kepegawaian', 'display_name' => 'Admin Kepegawaian']));
+        } else {
+            $positionId = DB::table('jabatans')->insertGetId(['kode' => 'KASUBAG_KEPEG', 'nama' => 'Kasubag Kepegawaian']);
+            $admin->jabatanDelegations()->create([
+                'jabatan_id' => $positionId, 'delegation_type' => 'plt', 'is_active' => true,
+            ]);
+        }
         $employee->roles()->attach(Role::create(['name' => 'pegawai', 'display_name' => 'Pegawai']));
         $leaveTypeId = DB::table('leave_types')->insertGetId(['code' => 'CS', 'name' => 'Cuti Sakit']);
         $data = [
@@ -231,6 +242,11 @@ class LeaveApprovalWorkflowTest extends TestCase
         });
 
         $this->actingAs($employee)->post(route('cuti.represent.store'), $data)->assertForbidden();
+        $this->assertNull(app(LeaveRequestController::class)->index()->getData()['representedEmployees']);
+        $this->actingAs($admin);
+        $employees = app(LeaveRequestController::class)->index()->getData()['representedEmployees'];
+        $this->assertContains($employee->id, $employees->modelKeys());
+        $this->assertNotContains($admin->id, $employees->modelKeys());
         $this->actingAs($admin)->post(route('cuti.represent.store'), array_merge($data, [
             'employee_id' => $admin->id,
         ]))->assertSessionHasErrors('employee_id');
@@ -248,6 +264,7 @@ class LeaveApprovalWorkflowTest extends TestCase
         $this->assertTrue($leave->wasSubmittedOnBehalf());
         $this->assertSame($employee->id, (int) $leave->user_id);
         $this->assertSame($admin->id, (int) $leave->created_by);
+        $this->assertTrue($admin->can('view', $leave));
         $this->assertSame(LeaveRequest::STATUS_VERIFIED, $leave->status);
         $this->assertNotNull($leave->verified_at);
         $this->assertSame(2, $leave->requested_days);
@@ -276,6 +293,14 @@ class LeaveApprovalWorkflowTest extends TestCase
         $draft = LeaveRequest::where('status', LeaveRequest::STATUS_DRAFT)->firstOrFail();
         $this->assertSame($admin->id, (int) $draft->user_id);
         $this->assertFalse($draft->wasSubmittedOnBehalf());
+    }
+
+    public function personnelApplicants(): array
+    {
+        return [
+            'Admin Kepegawaian' => ['admin_kepegawaian'],
+            'PLT Kasubag Kepegawaian' => ['plt'],
+        ];
     }
 
     public function test_kasubag_kepegawaian_is_the_mandatory_first_step(): void

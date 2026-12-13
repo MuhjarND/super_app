@@ -148,6 +148,9 @@ class MobileModuleMenuController extends Controller
                 'tone' => 'red',
                 'items' => ($isSuperAdmin || $user->canAccessLeaveModule()) ? array_values(array_filter([
                     $this->item('Pengajuan', route('cuti.index'), 'fas fa-calendar-alt', 'red'),
+                    $user->can('submitOnBehalf', \App\LeaveRequest::class)
+                        ? $this->item('Ajukan atas Nama Pegawai', route('cuti.index', ['open' => 'represent']), 'fas fa-user-plus', 'indigo')
+                        : null,
                     ($isSuperAdmin || $user->canAccessLeaveApproval()) ? $this->item('Approval', route('cuti.approval.index'), 'fas fa-user-check', 'teal') : null,
                     ($isSuperAdmin || $user->canAccessLeaveBalanceReport()) ? $this->item('Rekap Saldo', route('cuti.balances.index'), 'fas fa-wallet', 'blue') : null,
                     ($isSuperAdmin || $user->canAccessLeaveReports()) ? $this->item('Laporan', route('cuti.reports.index'), 'far fa-chart-bar', 'orange') : null,

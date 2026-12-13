@@ -3671,7 +3671,7 @@
                                 <ul class="nav nav-pills flex-column nav-section-menu">
                                     <li class="nav-item nav-item-sub">
                                         <a href="{{ route('cuti.index') }}"
-                                            class="nav-link {{ request()->routeIs('cuti.index') || request()->routeIs('cuti.create') || request()->routeIs('cuti.show') || request()->routeIs('cuti.edit') ? 'active' : '' }}">
+                                            class="nav-link {{ (request()->routeIs('cuti.index') && request('open') !== 'represent') || request()->routeIs('cuti.create', 'cuti.show', 'cuti.edit') ? 'active' : '' }}">
                                             <i class="nav-icon fas fa-calendar-alt"></i>
                                             <p>
                                                 Pengajuan Cuti
@@ -3681,6 +3681,15 @@
                                             </p>
                                         </a>
                                     </li>
+                                    @can('submitOnBehalf', \App\LeaveRequest::class)
+                                        <li class="nav-item nav-item-sub">
+                                            <a href="{{ route('cuti.index', ['open' => 'represent']) }}"
+                                                class="nav-link {{ request()->routeIs('cuti.index') && request('open') === 'represent' ? 'active' : '' }}">
+                                                <i class="nav-icon fas fa-user-plus" aria-hidden="true"></i>
+                                                <p>Ajukan atas Nama Pegawai</p>
+                                            </a>
+                                        </li>
+                                    @endcan
                                     @if($isSidebarSuperAdmin || $sidebarUser->canAccessLeaveApproval())
                                         <li class="nav-item nav-item-sub">
                                             <a href="{{ route('cuti.approval.index') }}"

@@ -3,10 +3,12 @@
 namespace Tests\Feature;
 
 use App\Http\Controllers\MobileModuleMenuController;
+use App\Jabatan;
 use App\Role;
 use App\Services\MobileNotificationBadgeService;
 use App\Services\ModuleSettingService;
 use App\User;
+use App\UserJabatanDelegation;
 use DOMDocument;
 use DOMXPath;
 use Illuminate\Database\Schema\Blueprint;
@@ -143,6 +145,33 @@ class ModuleManagementMenuTest extends TestCase
                     $this->assertStringContainsString('href="' . $url . '"', $html);
                 }
             }
+        }
+    }
+
+    public function test_leave_shortcut_is_visible_to_personnel_staff_and_active_acting_officials()
+    {
+        $position = new Jabatan(['kode' => 'KASUBAG_KEPEG']);
+        $definitiveOfficial = $this->user('kasubag');
+        $definitiveOfficial->setRelation('jabatan', $position);
+
+        $actingOfficial = $this->user('pegawai');
+        $plt = new UserJabatanDelegation(['delegation_type' => 'plt', 'is_active' => true]);
+        $plt->setRelation('jabatan', $position);
+        $actingOfficial->setRelation('activeJabatanDelegations', collect([$plt]));
+
+        $dailyOfficial = $this->user('pegawai');
+        $plh = new UserJabatanDelegation(['delegation_type' => 'plh', 'is_active' => true]);
+        $plh->setRelation('jabatan', $position);
+        $dailyOfficial->setRelation('activeJabatanDelegations', collect([$plh]));
+
+        $url = route('cuti.index', ['open' => 'represent']);
+        foreach ([$this->user('admin_kepegawaian'), $definitiveOfficial, $actingOfficial] as $user) {
+            $this->assertContains($url, array_column($this->mobileMenu($user, 'cuti')['items'], 'url'));
+            $this->assertStringContainsString('href="' . $url . '"', $this->renderSidebar($user, 'cuti'));
+        }
+        foreach ([$this->user('pegawai'), $this->user('satker'), $this->user('verifikator_dokumen'), $dailyOfficial] as $user) {
+            $this->assertNotContains($url, array_column($this->mobileMenu($user, 'cuti')['items'], 'url'));
+            $this->assertStringNotContainsString('href="' . $url . '"', $this->renderSidebar($user, 'cuti'));
         }
     }
 

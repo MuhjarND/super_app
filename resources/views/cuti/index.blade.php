@@ -218,7 +218,7 @@
             align-items: stretch;
         }
 
-        .leave-mobile-header .app-create-btn {
+        .leave-mobile-actions .btn {
             width: 100%;
             justify-content: center;
         }
@@ -298,7 +298,7 @@
         <h3 class="mb-1">Pengajuan Cuti</h3>
         <p class="text-muted mb-0">Daftar pengajuan cuti pegawai yang Anda buat.</p>
     </div>
-    <div class="d-flex flex-wrap justify-content-end" style="gap:8px;">
+    <div class="leave-mobile-actions d-flex flex-wrap justify-content-end" style="gap:8px;">
         @if($representedEmployees !== null)
             <button type="button" class="btn btn-primary" data-toggle="modal" data-target="#representLeaveRequestModal">
                 <i class="fas fa-user-plus" aria-hidden="true"></i> Ajukan atas Nama Pegawai

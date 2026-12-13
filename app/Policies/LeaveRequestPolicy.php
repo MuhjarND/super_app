@@ -9,7 +9,7 @@ class LeaveRequestPolicy
 {
     public function submitOnBehalf(User $user)
     {
-        return $user->hasRole('admin_kepegawaian') && !$user->isSatker();
+        return $user->canSubmitLeaveOnBehalf();
     }
 
     public function view(User $user, LeaveRequest $leaveRequest)
@@ -18,6 +18,8 @@ class LeaveRequestPolicy
 
         return $user->isSuperAdmin()
             || (int) $leaveRequest->user_id === (int) $user->id
+            || ((int) $leaveRequest->created_by === (int) $user->id
+                && $leaveRequest->wasSubmittedOnBehalf() && $this->submitOnBehalf($user))
             || $user->isDirectSupervisorOf($leaveRequest->user)
             || $user->canApproveLeave();
     }

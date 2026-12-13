@@ -987,7 +987,20 @@ class User extends Authenticatable
             'admin_kepegawaian',
             'verifikator_dokumen',
             'ppk',
-        ]) || $this->bawahanLangsung()->exists();
+        ]) || $this->canSubmitLeaveOnBehalf() || $this->bawahanLangsung()->exists();
+    }
+
+    public function canSubmitLeaveOnBehalf()
+    {
+        if ($this->isSatker()) {
+            return false;
+        }
+
+        return $this->hasRole('admin_kepegawaian')
+            || optional($this->jabatan)->kode === 'KASUBAG_KEPEG'
+            || $this->activeJabatanDelegations->contains(function ($delegation) {
+                return $delegation->delegation_type === 'plt' && optional($delegation->jabatan)->kode === 'KASUBAG_KEPEG';
+            });
     }
 
     public function canApproveLeave()
