@@ -147,7 +147,7 @@ class MobileModuleMenuController extends Controller
                 'icon' => 'fas fa-calendar-check',
                 'tone' => 'red',
                 'items' => ($isSuperAdmin || $user->canAccessLeaveModule()) ? array_values(array_filter([
-                    $this->item('Pengajuan', route('cuti.index'), 'fas fa-calendar-alt', 'red'),
+                    $this->item('Pengajuan', route('cuti.index', ['open' => 'create']), 'fas fa-calendar-alt', 'red'),
                     $user->can('submitOnBehalf', \App\LeaveRequest::class)
                         ? $this->item('Ajukan atas Nama Pegawai', route('cuti.index', ['open' => 'represent']), 'fas fa-user-plus', 'indigo')
                         : null,

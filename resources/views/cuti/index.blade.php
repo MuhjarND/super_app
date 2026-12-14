@@ -614,7 +614,7 @@
         }
 
         function checkRequestedBalance(form) {
-            var previousRequest = form.data('leaveBalanceCheck');
+            var previousRequest = form.data('leaveBalanceRequest');
             if (previousRequest) {
                 previousRequest.abort();
             }
@@ -656,7 +656,7 @@
                 warning.text(messages ? messages[0] : 'Saldo cuti gagal diperiksa. Saldo akan diperiksa kembali saat pengajuan dikirim.')
                     .removeClass('d-none');
             });
-            form.data('leaveBalanceCheck', request);
+            form.data('leaveBalanceRequest', request);
         }
 
         function escapeHtml(value) {

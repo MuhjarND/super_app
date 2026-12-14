@@ -3670,7 +3670,7 @@
                                 </button>
                                 <ul class="nav nav-pills flex-column nav-section-menu">
                                     <li class="nav-item nav-item-sub">
-                                        <a href="{{ route('cuti.index') }}"
+                                        <a href="{{ route('cuti.index', ['open' => 'create']) }}"
                                             class="nav-link {{ (request()->routeIs('cuti.index') && request('open') !== 'represent') || request()->routeIs('cuti.create', 'cuti.show', 'cuti.edit') ? 'active' : '' }}">
                                             <i class="nav-icon fas fa-calendar-alt"></i>
                                             <p>

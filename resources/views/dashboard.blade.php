@@ -1526,7 +1526,7 @@
                         </div>
                     </div>
                     <div class="module-link-row">
-                        <a href="{{ route('cuti.index') }}"><i class="fas fa-calendar-alt"></i> Pengajuan Cuti</a>
+                        <a href="{{ route('cuti.index', ['open' => 'create']) }}"><i class="fas fa-calendar-alt"></i> Pengajuan Cuti</a>
                         <a href="{{ route('cuti.reports.index') }}" class="alt"><i class="fas fa-chart-bar"></i> Laporan Cuti</a>
                     </div>
                 </article>

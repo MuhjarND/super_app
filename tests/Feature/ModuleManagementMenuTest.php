@@ -130,6 +130,15 @@ class ModuleManagementMenuTest extends TestCase
         }
     }
 
+    public function test_leave_request_links_open_the_application_form()
+    {
+        $employee = $this->user('pegawai');
+        $formUrl = route('cuti.index', ['open' => 'create']);
+
+        $this->assertStringContainsString('href="' . $formUrl . '"', $this->renderSidebar($employee, 'cuti'));
+        $this->assertContains($formUrl, array_column($this->mobileMenu($employee, 'cuti')['items'], 'url'));
+    }
+
     public function test_zi_manager_sees_zi_management_but_employee_does_not()
     {
         foreach (['sekretaris', 'pegawai'] as $role) {
