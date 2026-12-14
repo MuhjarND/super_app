@@ -5,9 +5,13 @@ namespace App\Http\Controllers;
 use App\LeaveHoliday;
 use App\LeaveType;
 use App\Services\LeaveExistingRequestSyncService;
+use Carbon\Carbon;
+use Carbon\CarbonPeriod;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\ValidationException;
 
 class LeaveHolidayManagementController extends Controller
 {
@@ -51,11 +55,42 @@ class LeaveHolidayManagementController extends Controller
         $this->abortIfUnauthorized();
         $this->ensureReady();
 
-        $updatedRequests = DB::transaction(function () use ($request) {
-            $holiday = LeaveHoliday::create($this->validatedData($request));
+        $data = $this->validatedData($request);
+        $period = $request->validate([
+            'holiday_end_date' => 'nullable|date|after_or_equal:holiday_date',
+        ], [
+            'holiday_end_date.date' => 'Tanggal selesai harus berupa tanggal yang valid.',
+            'holiday_end_date.after_or_equal' => 'Tanggal selesai harus sama dengan atau setelah tanggal mulai.',
+        ]);
+        $startDate = Carbon::parse($data['holiday_date'])->toDateString();
+        $endDate = Carbon::parse($period['holiday_end_date'] ?? $startDate)->toDateString();
 
-            return $this->existingRequestSync->syncOverlappingDates([$holiday->holiday_date]);
-        });
+        try {
+            $updatedRequests = DB::transaction(function () use ($data, $startDate, $endDate) {
+                foreach (CarbonPeriod::create($startDate, $endDate) as $date) {
+                    $data['holiday_date'] = $date->toDateString();
+                    LeaveHoliday::create($data);
+                }
+
+                return $this->existingRequestSync->syncOverlappingPeriod($startDate, $endDate);
+            });
+        } catch (QueryException $exception) {
+            if (!in_array((string) $exception->getCode(), ['23000', '23505'], true)) {
+                throw $exception;
+            }
+
+            $existing = LeaveHoliday::whereDate('holiday_date', '>=', $startDate)
+                ->whereDate('holiday_date', '<=', $endDate)
+                ->orderBy('holiday_date')
+                ->first();
+            if (!$existing) {
+                throw $exception;
+            }
+
+            throw ValidationException::withMessages([
+                'holiday_date' => 'Tanggal ' . $existing->holiday_date->format('d-m-Y') . ' sudah terdaftar. Periksa kembali rentang tanggal.',
+            ]);
+        }
 
         return redirect()->route('cuti.master.holidays.index')->with('success', $this->successMessage('ditambahkan', $updatedRequests));
     }

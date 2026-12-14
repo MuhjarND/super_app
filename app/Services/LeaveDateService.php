@@ -110,7 +110,8 @@ class LeaveDateService
 
         $query = LeaveHoliday::query()
             ->where('is_active', true)
-            ->whereBetween('holiday_date', [$start->toDateString(), $end->toDateString()])
+            ->where('holiday_date', '>=', $start->toDateString())
+            ->where('holiday_date', '<', $end->copy()->addDay()->toDateString())
             ->where(function ($query) use ($leaveType) {
                 // Cuti bersama berlaku untuk seluruh jenis pengajuan. Kolom
                 // leave_type_id pada data lama kadang diisi dengan jenis CBS,

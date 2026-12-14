@@ -179,6 +179,39 @@ class LeaveExistingRequestSyncServiceTest extends TestCase
         $this->assertSame(9, $balance->remaining_balance);
     }
 
+    public function test_collective_leave_range_saves_each_date_and_recalculates_existing_leave(): void
+    {
+        [$leaveType, $leaveRequest] = $this->createAnnualRequest(LeaveRequest::STATUS_APPROVED, 4);
+        $balance = $this->createBalance($leaveType, 4, 0);
+        $actor = (new User())->forceFill(['id' => 99]);
+        $actor->setRelation('roles', collect([new Role(['name' => 'super_admin'])]));
+        $actor->setRelation('activeJabatanDelegations', collect());
+        $url = route('cuti.master.holidays.store');
+        $input = ['category' => 'cuti_bersama', 'name' => 'Cuti Bersama Uji', 'is_active' => 'on'];
+
+        $this->actingAs($actor)->postJson($url, $input + [
+            'holiday_date' => '2026-08-25', 'holiday_end_date' => '2026-08-24',
+        ])->assertStatus(422)->assertJsonValidationErrors('holiday_end_date');
+        $this->assertSame(0, LeaveHoliday::count());
+
+        $this->post($url, $input + ['holiday_date' => '2026-08-25', 'holiday_end_date' => '2026-08-27'])
+            ->assertRedirect(route('cuti.master.holidays.index'))
+            ->assertSessionHas('success', 'Data cuti bersama/libur berhasil ditambahkan. 1 pengajuan cuti lama telah disinkronkan.');
+        $this->assertSame(['2026-08-25', '2026-08-26', '2026-08-27'], LeaveHoliday::orderBy('holiday_date')->get()->map(function (LeaveHoliday $holiday) {
+            return $holiday->holiday_date->toDateString();
+        })->all());
+        $this->assertSame(1, $leaveRequest->fresh()->approved_days);
+        $this->assertSame(11, $balance->fresh()->remaining_balance);
+
+        $this->postJson($url, $input + ['holiday_date' => '2026-08-24', 'holiday_end_date' => '2026-08-25'])
+            ->assertStatus(422)->assertJsonValidationErrors('holiday_date');
+        $this->assertSame(3, LeaveHoliday::count());
+        $this->assertSame(1, $leaveRequest->fresh()->approved_days);
+
+        $this->post($url, $input + ['holiday_date' => '2026-08-28'])->assertRedirect(route('cuti.master.holidays.index'));
+        $this->assertSame(4, LeaveHoliday::count());
+    }
+
     protected function createAnnualRequest($status, $days)
     {
         $leaveType = LeaveType::create([

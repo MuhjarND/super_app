@@ -66,6 +66,16 @@ class LeaveExistingRequestSyncService
         return $this->syncQuery($query);
     }
 
+    public function syncOverlappingPeriod(string $startDate, string $endDate): int
+    {
+        if (!$this->tablesReady()) {
+            return 0;
+        }
+
+        return $this->syncQuery(LeaveRequest::whereDate('start_date', '<=', $endDate)
+            ->whereDate('end_date', '>=', $startDate));
+    }
+
     public function syncRequest(LeaveRequest $leaveRequest)
     {
         return DB::transaction(function () use ($leaveRequest) {
