@@ -50,30 +50,26 @@ class LeaveExistingRequestSyncService
             ->unique()
             ->values();
 
-        if ($dates->isEmpty()) {
+        return $this->syncOverlappingPeriods($dates->map(function ($date) {
+            return [$date, $date];
+        })->all());
+    }
+
+    public function syncOverlappingPeriods(array $periods): int
+    {
+        if (!$periods || !$this->tablesReady()) {
             return 0;
         }
 
-        $query = LeaveRequest::query()->where(function (Builder $query) use ($dates) {
-            foreach ($dates as $date) {
-                $query->orWhere(function (Builder $dateQuery) use ($date) {
-                    $dateQuery->whereDate('start_date', '<=', $date)
-                        ->whereDate('end_date', '>=', $date);
+        $query = LeaveRequest::where(function (Builder $query) use ($periods) {
+            foreach ($periods as [$startDate, $endDate]) {
+                $query->orWhere(function (Builder $periodQuery) use ($startDate, $endDate) {
+                    $periodQuery->whereDate('start_date', '<=', $endDate)->whereDate('end_date', '>=', $startDate);
                 });
             }
         });
 
         return $this->syncQuery($query);
-    }
-
-    public function syncOverlappingPeriod(string $startDate, string $endDate): int
-    {
-        if (!$this->tablesReady()) {
-            return 0;
-        }
-
-        return $this->syncQuery(LeaveRequest::whereDate('start_date', '<=', $endDate)
-            ->whereDate('end_date', '>=', $startDate));
     }
 
     public function syncRequest(LeaveRequest $leaveRequest)

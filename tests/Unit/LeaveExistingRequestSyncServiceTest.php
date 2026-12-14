@@ -2,6 +2,7 @@
 
 namespace Tests\Unit;
 
+use App\Http\Controllers\LeaveHolidayManagementController;
 use App\LeaveBalance;
 use App\LeaveHoliday;
 use App\LeaveRequest;
@@ -10,6 +11,7 @@ use App\Role;
 use App\User;
 use App\Services\LeaveExistingRequestSyncService;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
@@ -55,6 +57,8 @@ class LeaveExistingRequestSyncServiceTest extends TestCase
             $table->boolean('is_active')->default(true);
             $table->timestamps();
         });
+        require_once database_path('migrations/2026_12_14_000001_add_range_key_to_leave_holidays.php');
+        (new \AddRangeKeyToLeaveHolidays())->up();
         Schema::create('leave_balances', function (Blueprint $table) {
             $table->bigIncrements('id');
             $table->unsignedBigInteger('user_id');
@@ -210,6 +214,47 @@ class LeaveExistingRequestSyncServiceTest extends TestCase
 
         $this->post($url, $input + ['holiday_date' => '2026-08-28'])->assertRedirect(route('cuti.master.holidays.index'));
         $this->assertSame(4, LeaveHoliday::count());
+
+        $controller = app(LeaveHolidayManagementController::class);
+        $indexUrl = route('cuti.master.holidays.index');
+        $holidays = $controller->index(Request::create($indexUrl))->getData()['holidays'];
+        $this->assertSame(2, $holidays->total());
+        $range = $holidays->getCollection()->first();
+        $this->assertSame('2026-08-25', $range->holiday_date->toDateString());
+        $this->assertSame('2026-08-27', $range->range_end_date->toDateString());
+        $form = view('cuti.master.holidays.partials.form', ['item' => $range, 'leaveTypes' => collect([$leaveType])])->render();
+        $this->assertStringContainsString('value="2026-08-27"', $form);
+
+        $editUrl = route('cuti.master.holidays.update', $range);
+        $this->putJson($editUrl, $input + ['holiday_date' => '2026-08-26', 'holiday_end_date' => '2026-08-28'])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.holiday_date.0', 'Tanggal 28-08-2026 sudah terdaftar. Periksa kembali rentang tanggal.');
+        $this->assertSame(4, LeaveHoliday::count());
+        $this->assertSame(1, $leaveRequest->fresh()->approved_days);
+
+        $this->put($editUrl, ['name' => 'Cuti Bersama Diperbarui'] + $input + ['holiday_date' => '2026-08-24', 'holiday_end_date' => '2026-08-25'])
+            ->assertRedirect($indexUrl);
+        $this->assertSame(['2026-08-24', '2026-08-25'], LeaveHoliday::where('range_key', $range->range_key)
+            ->orderBy('holiday_date')->get()->map(function (LeaveHoliday $holiday) {
+                $this->assertSame('Cuti Bersama Diperbarui', $holiday->name);
+
+                return $holiday->holiday_date->toDateString();
+            })->all());
+        $this->assertSame(2, $leaveRequest->fresh()->approved_days);
+        $this->assertSame(10, $balance->fresh()->remaining_balance);
+
+        $this->delete(route('cuti.master.holidays.destroy', $range))->assertRedirect($indexUrl);
+        $this->assertSame(1, LeaveHoliday::count());
+        $this->assertSame('2026-08-28', LeaveHoliday::firstOrFail()->holiday_date->toDateString());
+        $this->assertSame(4, $leaveRequest->fresh()->approved_days);
+        $this->assertSame(8, $balance->fresh()->remaining_balance);
+
+        $this->post($url, $input + ['holiday_date' => '2026-12-31', 'holiday_end_date' => '2027-01-01'])
+            ->assertRedirect($indexUrl);
+        $filtered = $controller->index(Request::create($indexUrl, 'GET', ['year' => 2027]))->getData()['holidays'];
+        $this->assertSame(1, $filtered->total());
+        $this->assertSame('2026-12-31', $filtered->first()->holiday_date->toDateString());
+        $this->assertSame('2027-01-01', $filtered->first()->range_end_date->toDateString());
     }
 
     protected function createAnnualRequest($status, $days)

@@ -1,21 +1,20 @@
 @php
     $holidayFieldsId = optional($item)->id ?? 'new';
     $category = old('category', optional($item)->category ?: 'cuti_bersama');
+    $endDate = optional(optional($item)->range_end_date)->toDateString();
 @endphp
 <div class="form-row">
     <div class="form-group col-md-6">
-        <label for="holidayStart{{ $holidayFieldsId }}">{{ $item ? 'Tanggal' : 'Tanggal Mulai' }}</label>
+        <label for="holidayStart{{ $holidayFieldsId }}">Tanggal Mulai</label>
         <input type="date" name="holiday_date" id="holidayStart{{ $holidayFieldsId }}" class="form-control"
             value="{{ old('holiday_date', optional(optional($item)->holiday_date)->toDateString()) }}" required>
     </div>
-    @unless($item)
-        <div class="form-group col-md-6">
-            <label for="holidayEnd">Tanggal Selesai</label>
-            <input type="date" name="holiday_end_date" id="holidayEnd" class="form-control"
-                value="{{ old('holiday_end_date') }}" aria-describedby="holidayEndHelp">
-            <small class="form-text text-muted" id="holidayEndHelp">Kosongkan jika hanya satu hari.</small>
-        </div>
-    @endunless
+    <div class="form-group col-md-6">
+        <label for="holidayEnd{{ $holidayFieldsId }}">Tanggal Selesai</label>
+        <input type="date" name="holiday_end_date" id="holidayEnd{{ $holidayFieldsId }}" class="form-control"
+            value="{{ old('holiday_end_date', $endDate) }}" aria-describedby="holidayEndHelp{{ $holidayFieldsId }}">
+        <small class="form-text text-muted" id="holidayEndHelp{{ $holidayFieldsId }}">Kosongkan jika hanya satu hari.</small>
+    </div>
 </div>
 <div class="form-group">
     <label for="holidayCategory{{ $holidayFieldsId }}">Kategori</label>
