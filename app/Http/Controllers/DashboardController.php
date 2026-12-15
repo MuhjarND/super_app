@@ -600,9 +600,10 @@ class DashboardController extends Controller
         }
 
         $myLeaveQuery = LeaveRequest::with(['leaveType', 'user'])
+            ->visibleInEmployeeHistory()
             ->where('user_id', $user->id);
 
-        $relevantLeaveQuery = LeaveRequest::with(['leaveType', 'user', 'approvals']);
+        $relevantLeaveQuery = LeaveRequest::with(['leaveType', 'user', 'approvals'])->visibleInEmployeeHistory();
         if (!$user->isSuperAdmin() && !$user->canAccessLeaveApproval()) {
             $relevantLeaveQuery->where('user_id', $user->id);
         } elseif (!$user->isSuperAdmin()) {

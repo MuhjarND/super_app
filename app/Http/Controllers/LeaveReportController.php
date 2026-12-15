@@ -36,7 +36,65 @@ class LeaveReportController extends Controller
         [$balances, $filters, $leaveTypes, $units] = $this->buildBalanceReport($request);
         $employees = $this->balanceUsersQuery()->orderBy('name')->get();
 
+        $heldBalances = $balances->getCollection()->where('reserved_days', '>', 0);
+        if ($request->user()->canReleaseReservedLeaveBalance() && $heldBalances->isNotEmpty()) {
+            $activeRequests = LeaveRequest::reservingBalance()->whereYear('start_date', $filters['year'])
+                ->whereIn('user_id', $heldBalances->pluck('user.id')->unique()->all())
+                ->whereIn('leave_type_id', $heldBalances->pluck('leaveType.id')->unique()->all())
+                ->orderBy('start_date')
+                ->get()
+                ->filter(function (LeaveRequest $leaveRequest) {
+                    return $leaveRequest->requestedBalanceDays() > 0;
+                })
+                ->groupBy(function (LeaveRequest $leaveRequest) {
+                    return $leaveRequest->user_id . ':' . $leaveRequest->leave_type_id;
+                });
+
+            foreach ($heldBalances as $balance) {
+                $key = $balance->user->id . ':' . $balance->leaveType->id;
+                $balance->active_reservations = $activeRequests->get($key, collect())->map(function (LeaveRequest $leaveRequest) {
+                    return [
+                        'id' => $leaveRequest->id,
+                        'label' => $leaveRequest->display_number . ' · ' . $leaveRequest->start_date->format('d/m/Y')
+                            . ' – ' . $leaveRequest->end_date->format('d/m/Y'),
+                        'days' => $leaveRequest->requestedBalanceDays(),
+                    ];
+                })->values();
+                $balance->releasable_days = max(0, $balance->reserved_days - $balance->active_reservations->sum('days'));
+            }
+        }
+
         return view('cuti.reports.balances', compact('balances', 'filters', 'leaveTypes', 'units', 'employees'));
+    }
+
+    public function releaseReservedBalance(Request $request, LeaveBalance $leaveBalance, LeaveBalanceService $balanceService)
+    {
+        abort_unless($request->user()->canReleaseReservedLeaveBalance(), 403);
+        abort_unless($this->moduleReady(), 503);
+        abort_unless(optional($leaveBalance->leaveType)->requires_balance
+            && $this->balanceUsersQuery()->whereKey($leaveBalance->user_id)->exists(), 404);
+
+        $data = $request->validate([
+            'release_days' => 'nullable|integer|min:0',
+            'expected_reserved_days' => 'required|integer|min:1',
+            'cancel_request_ids' => 'nullable|array',
+            'cancel_request_ids.*' => 'required|integer|min:1|distinct',
+        ]);
+        $requestIds = $data['cancel_request_ids'] ?? [];
+        $released = $balanceService->releaseReservation(
+            $leaveBalance,
+            (int) ($data['release_days'] ?? 0),
+            (int) $data['expected_reserved_days'],
+            $request->user(),
+            $requestIds
+        );
+
+        $message = $released . ' hari dikembalikan ke saldo cuti tersedia.';
+        if ($requestIds) {
+            $message .= ' ' . count($requestIds) . ' pengajuan cuti dibatalkan.';
+        }
+
+        return back()->with('success', $message);
     }
 
     public function storeAnnualBalance(Request $request, LeaveBalanceService $balanceService)
@@ -291,6 +349,7 @@ class LeaveReportController extends Controller
                         && $carryTwoYearsAgo === 6);
 
                 $rows->push((object) [
+                    'id' => $snapshot['id'],
                     'user' => $user,
                     'leaveType' => $leaveType,
                     'year' => $year,
@@ -379,6 +438,7 @@ class LeaveReportController extends Controller
         $query = LeaveRequest::with(['user.unit', 'leaveType', 'approvals.approver']);
 
         if (!$this->canSeeAll()) {
+            $query->visibleInEmployeeHistory();
             $user = auth()->user();
             $query->where(function ($scope) use ($user) {
                 $scope->where('user_id', $user->id);

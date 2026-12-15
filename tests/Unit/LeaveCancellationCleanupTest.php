@@ -4,6 +4,7 @@ namespace Tests\Unit;
 
 use App\Http\Controllers\LeaveApprovalController;
 use App\Http\Controllers\LeaveReportController;
+use App\Http\Controllers\LeaveRequestController;
 use App\Jabatan;
 use App\LeaveBalance;
 use App\LeaveRequest;
@@ -52,6 +53,7 @@ class LeaveCancellationCleanupTest extends TestCase
             $table->string('name');
             $table->unsignedBigInteger('unit_id')->nullable();
             $table->unsignedBigInteger('atasan_langsung_id')->nullable();
+            $table->boolean('status_aktif_pegawai')->default(true);
             $table->timestamps();
         });
         Schema::create('roles', function (Blueprint $table) {
@@ -393,6 +395,63 @@ class LeaveCancellationCleanupTest extends TestCase
     public function travelProofOptions(): array
     {
         return ['without proof' => [false], 'with optional proof' => [true]];
+    }
+
+    public function test_balance_release_cancels_only_selected_requests_and_hides_them_from_employee_history(): void
+    {
+        require_once database_path('migrations/2026_04_19_000001_create_activity_audits_table.php');
+        (new \CreateActivityAuditsTable())->up();
+        Notification::fake();
+        [$employee, $leaveType] = $this->baseData();
+        $employee->roles()->attach(Role::create(['name' => 'pegawai', 'display_name' => 'Pegawai']));
+        $admin = User::create(['name' => 'Admin Kepegawaian']);
+        $admin->roles()->attach(Role::create(['name' => 'admin_kepegawaian', 'display_name' => 'Admin Kepegawaian']));
+        $leaveType->update(['requires_balance' => true]);
+        $selected = $this->leaveRequest($employee, $leaveType, null, LeaveRequest::STATUS_VERIFIED);
+        $selected->update(['requested_days' => 3, 'travel_leave_requested' => true]);
+        $selected->approvals()->create(['step_no' => 1, 'role_name' => 'ppk', 'status' => 'pending']);
+        $other = $this->leaveRequest($employee, $leaveType, null, LeaveRequest::STATUS_SUBMITTED);
+        $other->update(['requested_days' => 2]);
+        $existingCancellation = $this->leaveRequest($employee, $leaveType, null, LeaveRequest::STATUS_CANCELLED);
+        $balance = LeaveBalance::create([
+            'user_id' => $employee->id, 'leave_type_id' => $leaveType->id, 'year' => 2026,
+            'entitlement' => 12, 'used_days' => 3, 'reserved_days' => 5, 'remaining_balance' => 4,
+        ]);
+        $this->mock(WhatsAppNotificationService::class)->shouldReceive('notifyLeaveRequestStatus')->once()
+            ->withArgs(function ($request, $recipient) use ($selected, $employee) {
+                return $request->id === $selected->id && $recipient->id === $employee->id;
+            });
+
+        $this->actingAs($admin);
+        $reportUrl = route('cuti.balances.index', ['year' => 2026]);
+        $reportRequest = Request::create($reportUrl);
+        $reportRequest->setUserResolver(function () use ($admin) { return $admin; });
+        $rows = app(LeaveReportController::class)->balances($reportRequest)->getData()['balances']->getCollection();
+        $row = $rows->firstWhere('user.id', $employee->id);
+        $this->assertSame([$selected->id, $other->id], $row->active_reservations->pluck('id')->sort()->values()->all());
+        $this->assertSame(1, $row->releasable_days);
+
+        $url = route('cuti.balances.release', $balance);
+        $changes = ['release_days' => 0, 'expected_reserved_days' => 5, 'cancel_request_ids' => [$selected->id]];
+        $this->from($reportUrl)->post($url, $changes)->assertRedirect($reportUrl);
+        $this->postJson($url, $changes)->assertStatus(422);
+        $this->assertSame(LeaveRequest::STATUS_CANCELLED, $selected->fresh()->status);
+        $this->assertSame(['cancelled'], $selected->approvals()->pluck('status')->all());
+        $this->assertSame(LeaveRequest::STATUS_SUBMITTED, $other->fresh()->status);
+        $this->assertSame(3, $balance->fresh()->reserved_days);
+        $this->assertSame(6, $balance->fresh()->remaining_balance);
+        $this->assertSame(LeaveRequest::AUDIT_CANCELLED_FROM_BALANCE, $selected->audits()->firstOrFail()->event);
+        Notification::assertSentToTimes($employee, LeaveWorkflowNotification::class, 1);
+
+        $cancelledReport = app(LeaveReportController::class)->index(Request::create(route('cuti.reports.index', ['status' => 'cancelled'])));
+        $this->assertContains($selected->id, $cancelledReport->getData()['leaveRequests']->getCollection()->modelKeys());
+        $this->actingAs($employee);
+        $history = app(LeaveRequestController::class)->index()->getData()['leaveRequests']->getCollection()->modelKeys();
+        $this->assertNotContains($selected->id, $history);
+        $this->assertContains($existingCancellation->id, $history);
+        $this->assertContains($other->id, $history);
+        $personalReport = app(LeaveReportController::class)->index(Request::create(route('cuti.reports.index')));
+        $this->assertNotContains($selected->id, $personalReport->getData()['leaveRequests']->getCollection()->modelKeys());
     }
 
     public function test_cancelled_leave_with_stale_pending_approval_cannot_be_processed(): void

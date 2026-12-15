@@ -5,6 +5,7 @@ namespace App\Listeners;
 use App\Events\LeaveRequestStatusChanged;
 use App\Events\LeaveRequestSubmitted;
 use App\LeaveAuditTrail;
+use App\LeaveRequest;
 
 class RecordLeaveAuditTrail
 {
@@ -16,7 +17,8 @@ class RecordLeaveAuditTrail
                 : 'Pengajuan cuti disubmit.';
             $this->createAudit($event->leaveRequest->id, $event->actor->id, 'submitted', null, ['status' => $event->leaveRequest->status], $note);
         }
-        if ($event instanceof LeaveRequestStatusChanged && $event->eventName !== LeaveRequestStatusChanged::DATES_UPDATED) {
+        if ($event instanceof LeaveRequestStatusChanged
+            && !in_array($event->eventName, [LeaveRequestStatusChanged::DATES_UPDATED, LeaveRequest::AUDIT_CANCELLED_FROM_BALANCE], true)) {
             $note = $event->eventName === 'cancelled' ? $event->leaveRequest->cancellation_reason : null;
             $this->createAudit($event->leaveRequest->id, $event->actor->id, $event->eventName, ['status' => $event->oldStatus], ['status' => $event->newStatus], $note);
         }

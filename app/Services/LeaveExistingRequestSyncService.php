@@ -310,11 +310,7 @@ class LeaveExistingRequestSyncService
 
     protected function reservedStatuses()
     {
-        return [
-            LeaveRequest::STATUS_SUBMITTED,
-            LeaveRequest::STATUS_UNDER_REVIEW,
-            LeaveRequest::STATUS_VERIFIED,
-        ];
+        return LeaveRequest::BALANCE_RESERVING_STATUSES;
     }
 
     protected function usedStatuses()

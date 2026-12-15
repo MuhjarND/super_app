@@ -998,9 +998,16 @@ class User extends Authenticatable
 
         return $this->hasRole('admin_kepegawaian')
             || optional($this->jabatan)->kode === 'KASUBAG_KEPEG'
-            || $this->activeJabatanDelegations->contains(function ($delegation) {
-                return $delegation->delegation_type === 'plt' && optional($delegation->jabatan)->kode === 'KASUBAG_KEPEG';
-            });
+            || $this->hasActivePltKasubagKepegawaian();
+    }
+
+    private function hasActivePltKasubagKepegawaian(): bool
+    {
+        return $this->activeJabatanDelegations->contains(function ($delegation) {
+            return $delegation->is_active
+                && $delegation->delegation_type === 'plt'
+                && optional($delegation->jabatan)->kode === 'KASUBAG_KEPEG';
+        });
     }
 
     public function canApproveLeave()
@@ -1043,9 +1050,13 @@ class User extends Authenticatable
 
     public function canAccessLeaveBalanceReport()
     {
-        return $this->isSuperAdmin()
-            || $this->canManageLeaveMasterData()
-            || $this->canApproveLeave();
+        return $this->canReleaseReservedLeaveBalance() || $this->canApproveLeave();
+    }
+
+    public function canReleaseReservedLeaveBalance(): bool
+    {
+        return $this->canManageLeaveMasterData()
+            || (!$this->isSatker() && $this->hasActivePltKasubagKepegawaian());
     }
 
     public function canAccessLeaveReports()

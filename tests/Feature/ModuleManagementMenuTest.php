@@ -188,6 +188,15 @@ class ModuleManagementMenuTest extends TestCase
             $this->assertStringNotContainsString('href="' . $url . '"', $this->renderSidebar($user, 'cuti'));
             $this->assertFalse($user->can('updateReportedDates', $approved));
         }
+
+        $balanceUrl = route('cuti.balances.index');
+        $this->assertContains($balanceUrl, array_column($this->mobileMenu($actingOfficial, 'cuti')['items'], 'url'));
+        $this->assertStringContainsString('href="' . $balanceUrl . '"', $this->renderSidebar($actingOfficial, 'cuti'));
+        $this->assertTrue($actingOfficial->canReleaseReservedLeaveBalance());
+        $this->assertFalse($actingOfficial->canManageLeaveMasterData());
+        $this->assertFalse($dailyOfficial->canReleaseReservedLeaveBalance());
+        $plt->is_active = false;
+        $this->assertFalse($actingOfficial->canReleaseReservedLeaveBalance());
     }
 
     protected function mobileMenu(User $user, $module)

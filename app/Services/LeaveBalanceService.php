@@ -235,6 +235,68 @@ class LeaveBalanceService
         });
     }
 
+    public function releaseReservation(LeaveBalance $balance, int $days, int $expectedReserved, User $actor, array $requestIds): int
+    {
+        $cancellationService = app(LeaveCancellationService::class);
+        [$released, $cancellations] = DB::transaction(function () use ($balance, $days, $expectedReserved, $actor, $requestIds, $cancellationService) {
+            User::whereKey($balance->user_id)->lockForUpdate()->firstOrFail();
+            $requests = LeaveRequest::reservingBalance()->where('user_id', $balance->user_id)
+                ->where('leave_type_id', $balance->leave_type_id)->whereYear('start_date', $balance->year)
+                ->orderBy('id')->lockForUpdate()->get();
+            $selected = $requests->whereIn('id', $requestIds)->filter(function (LeaveRequest $leaveRequest) {
+                return $leaveRequest->requestedBalanceDays() > 0;
+            });
+            if ($selected->count() !== count($requestIds)) {
+                throw ValidationException::withMessages(['cancel_request_ids' => 'Pilihan pengajuan sudah berubah. Pilih ulang pengajuan aktif yang akan dibatalkan.']);
+            }
+
+            $countDays = function (LeaveRequest $leaveRequest) {
+                return $leaveRequest->requestedBalanceDays();
+            };
+            $activeDays = $requests->sum($countDays);
+            $selectedDays = $selected->sum($countDays);
+            $current = LeaveBalance::lockForUpdate()->findOrFail($balance->id);
+            if ($current->reserved_days !== $expectedReserved) {
+                throw ValidationException::withMessages([
+                    'release_days' => 'Saldo tertahan sudah berubah. Buka kembali formulir untuk melihat jumlah terbaru.',
+                ]);
+            }
+
+            $available = max(0, $current->reserved_days - $activeDays);
+            if ($days < 0 || $days > $available || ($days === 0 && $selected->isEmpty())) {
+                throw ValidationException::withMessages([
+                    'release_days' => 'Saldo tertahan lepas maksimal ' . $available . ' hari. Pilih pengajuan yang akan dibatalkan untuk melepaskan saldonya.',
+                ]);
+            }
+
+            $released = $days + min($selectedDays, max(0, $current->reserved_days - ($activeDays - $selectedDays)));
+            $cancellations = $selected->map(function (LeaveRequest $leaveRequest) use ($actor, $cancellationService) {
+                return $cancellationService->cancelLocked($leaveRequest, $actor, 'Pengajuan dibatalkan saat pengembalian saldo tertahan di Rekap Saldo Cuti.', true);
+            });
+
+            $oldValues = $current->only(['reserved_days', 'remaining_balance']);
+            $current->reserved_days -= $released;
+            $this->recalculateRemaining($current);
+
+            app(ActivityAuditService::class)->log('cuti', 'leave_reservation_released', $current, [
+                'subject_type' => 'leave_balance',
+                'subject_id' => $current->id,
+                'target_user_id' => $current->user_id,
+                'old_values_json' => $oldValues,
+                'new_values_json' => $current->only(['reserved_days', 'remaining_balance']),
+                'metadata_json' => ['cancelled_request_ids' => $selected->modelKeys()],
+            ], $actor);
+
+            return [$released, $cancellations];
+        }, 3);
+
+        foreach ($cancellations as $cancellation) {
+            $cancellationService->finish($cancellation, $actor, true);
+        }
+
+        return $released;
+    }
+
     protected function ensureBalance(User $user = null, LeaveType $leaveType, $year)
     {
         return $this->recalculateRemaining($this->prepareBalance($user, $leaveType, $year));

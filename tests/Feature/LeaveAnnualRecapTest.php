@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\ActivityAudit;
+use App\Jabatan;
 use App\LeaveBalance;
 use App\LeaveRequest;
 use App\LeaveType;
@@ -9,6 +11,7 @@ use App\Role;
 use App\Services\LeaveBalanceService;
 use App\Services\LeaveValidationService;
 use App\User;
+use App\UserJabatanDelegation;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
@@ -63,6 +66,8 @@ class LeaveAnnualRecapTest extends TestCase
             $table->unsignedInteger('approved_days')->default(0);
             $table->unsignedInteger('requested_days')->default(0);
             $table->unsignedInteger('workday_count')->default(0);
+            $table->boolean('travel_leave_requested')->default(false);
+            $table->unsignedInteger('travel_leave_days')->default(1);
             $table->timestamps();
         });
     }
@@ -259,5 +264,52 @@ class LeaveAnnualRecapTest extends TestCase
         } catch (ValidationException $exception) {
             $this->assertSame([$message], $exception->errors()['start_date']);
         }
+    }
+
+    public function test_personnel_can_return_unused_reserved_days_without_releasing_active_requests(): void
+    {
+        require_once database_path('migrations/2024_01_01_000001_create_roles_table.php');
+        require_once database_path('migrations/2026_04_19_000001_create_activity_audits_table.php');
+        (new \CreateRolesTable())->up();
+        (new \CreateActivityAuditsTable())->up();
+        $employee = $this->balancePreviewUser('pegawai');
+        $admin = $this->balancePreviewUser('admin');
+        $employee->roles()->attach(Role::create(['name' => 'pegawai', 'display_name' => 'Pegawai']));
+        $admin->roles()->attach(Role::create(['name' => 'admin_kepegawaian', 'display_name' => 'Admin Kepegawaian']));
+        $annual = LeaveType::create(['code' => LeaveType::CODE_TAHUNAN, 'name' => 'Cuti Tahunan', 'requires_balance' => true]);
+        $balance = LeaveBalance::create([
+            'user_id' => $employee->id, 'leave_type_id' => $annual->id, 'year' => 2026,
+            'entitlement' => 12, 'used_days' => 3, 'reserved_days' => 5, 'remaining_balance' => 4,
+        ]);
+        $leave = LeaveRequest::create([
+            'user_id' => $employee->id, 'leave_type_id' => $annual->id, 'start_date' => '2026-12-16',
+            'status' => LeaveRequest::STATUS_VERIFIED, 'requested_days' => 3, 'travel_leave_requested' => true,
+        ]);
+
+        $url = route('cuti.balances.release', $balance);
+        $report = route('cuti.balances.index', ['year' => 2026]);
+        $release = ['release_days' => 2, 'expected_reserved_days' => 5];
+        $this->actingAs($employee)->post($url, $release)->assertForbidden();
+        $this->actingAs($admin)->postJson($url, ['release_days' => 4, 'expected_reserved_days' => 5])
+            ->assertStatus(422)->assertJsonValidationErrors('release_days');
+        $this->from($report)->post($url, $release)->assertRedirect($report);
+        $this->postJson($url, $release)->assertStatus(422)->assertJsonValidationErrors('release_days');
+        $actingOfficial = $this->balancePreviewUser('plt-kepegawaian');
+        $delegation = new UserJabatanDelegation(['delegation_type' => 'plt', 'is_active' => true]);
+        $delegation->setRelation('jabatan', new Jabatan(['kode' => 'KASUBAG_KEPEG']));
+        $actingOfficial->setRelation('activeJabatanDelegations', collect([$delegation]));
+        $this->actingAs($actingOfficial)->post($url, ['release_days' => 1, 'expected_reserved_days' => 3])->assertRedirect($report);
+        $this->postJson($url, ['release_days' => 1, 'expected_reserved_days' => 2])
+            ->assertStatus(422)->assertJsonValidationErrors('release_days');
+        $delegation->is_active = false;
+        $this->post($url, ['release_days' => 1, 'expected_reserved_days' => 2])->assertForbidden();
+
+        $balance->refresh();
+        $this->assertSame(2, $balance->reserved_days);
+        $this->assertSame(7, $balance->remaining_balance);
+        $this->assertSame(3, $balance->used_days);
+        $this->assertSame(LeaveRequest::STATUS_VERIFIED, $leave->fresh()->status);
+        $this->assertSame(2, ActivityAudit::where('event', 'leave_reservation_released')->count());
+        $this->assertDatabaseHas('activity_audits', ['event' => 'leave_reservation_released', 'actor_id' => $actingOfficial->id]);
     }
 }

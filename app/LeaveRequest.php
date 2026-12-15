@@ -20,6 +20,20 @@ class LeaveRequest extends Model
     public const STATUS_DEFERRED = 'deferred';
     public const STATUS_CANCELLED = 'cancelled';
     public const STATUS_COMPLETED = 'completed';
+    public const AUDIT_CANCELLED_FROM_BALANCE = 'cancelled_from_balance';
+    public const BALANCE_RESERVING_STATUSES = [self::STATUS_SUBMITTED, self::STATUS_UNDER_REVIEW, self::STATUS_VERIFIED];
+
+    public function scopeReservingBalance($query)
+    {
+        return $query->whereIn('status', self::BALANCE_RESERVING_STATUSES);
+    }
+
+    public function scopeVisibleInEmployeeHistory($query)
+    {
+        return $query->whereDoesntHave('audits', function ($audits) {
+            $audits->where('event', self::AUDIT_CANCELLED_FROM_BALANCE);
+        });
+    }
 
     public function user() { return $this->belongsTo(User::class); }
     public function leaveType() { return $this->belongsTo(LeaveType::class); }
@@ -113,7 +127,7 @@ class LeaveRequest extends Model
             return $this->approvedBalanceDays();
         }
 
-        if (in_array($this->status, [self::STATUS_SUBMITTED, self::STATUS_UNDER_REVIEW, self::STATUS_VERIFIED], true)) {
+        if (in_array($this->status, self::BALANCE_RESERVING_STATUSES, true)) {
             return $this->requestedBalanceDays();
         }
 

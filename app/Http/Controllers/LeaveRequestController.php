@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers;
 
-use App\Events\LeaveRequestStatusChanged;
 use App\Events\LeaveRequestSubmitted;
 use App\LeaveRequestDocument;
 use App\Http\Requests\StoreLeaveRequest;
@@ -11,13 +10,13 @@ use App\LeaveRequest;
 use App\LeaveType;
 use App\Services\LeaveApprovalService;
 use App\Services\LeaveBalanceService;
+use App\Services\LeaveCancellationService;
 use App\Services\LeaveDocumentService;
 use App\Services\LeaveExistingRequestSyncService;
 use App\Services\LeaveValidationService;
 use App\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
@@ -49,6 +48,7 @@ class LeaveRequestController extends Controller
             ->unique()
             ->values();
         $leaveRequests = LeaveRequest::with(['user.jabatan', 'leaveType', 'approvals.approver', 'audits.actor', 'documents'])
+            ->visibleInEmployeeHistory()
             ->whereIn('user_id', $visibleUserIds)
             ->latest('id')
             ->paginate(15);
@@ -330,37 +330,24 @@ class LeaveRequestController extends Controller
 
     private function cancelRequest(LeaveRequest $leaveRequest, string $ability, ?string $reason = null): void
     {
-        [$leaveRequest, $oldStatus, $filePaths] = DB::transaction(function () use ($leaveRequest, $ability, $reason) {
+        $service = app(LeaveCancellationService::class);
+        $actor = auth()->user();
+        $result = DB::transaction(function () use ($leaveRequest, $ability, $reason, $service, $actor) {
             $leaveRequest = LeaveRequest::lockForUpdate()->findOrFail($leaveRequest->id);
             $this->authorize($ability, $leaveRequest);
             $oldStatus = $leaveRequest->status;
-            $leaveRequest->status = LeaveRequest::STATUS_CANCELLED;
-            $leaveRequest->cancelled_at = now();
-            $leaveRequest->updated_by = auth()->id();
-            if ($reason !== null) {
-                $leaveRequest->cancellation_reason = $reason;
-            }
-            $leaveRequest->save();
+            $cancellation = $service->cancelLocked($leaveRequest, $actor, $reason);
 
-            if (in_array($oldStatus, [LeaveRequest::STATUS_SUBMITTED, LeaveRequest::STATUS_UNDER_REVIEW, LeaveRequest::STATUS_VERIFIED], true)) {
+            if (in_array($oldStatus, LeaveRequest::BALANCE_RESERVING_STATUSES, true)) {
                 $this->balanceService->restore($leaveRequest);
             } elseif (in_array($oldStatus, [LeaveRequest::STATUS_APPROVED, LeaveRequest::STATUS_COMPLETED], true)) {
                 $this->balanceService->restore($leaveRequest, true);
             }
 
-            $leaveRequest->approvals()->whereIn('status', ['pending', 'waiting'])->update([
-                'status' => 'cancelled',
-                'action' => 'cancelled',
-                'acted_at' => $leaveRequest->cancelled_at,
-            ]);
-
-            return [$leaveRequest, $oldStatus, $this->documentService->removeCancelledLetterArtifacts($leaveRequest)];
+            return $cancellation;
         });
 
-        if ($filePaths && !Storage::disk('public')->delete($filePaths)) {
-            Log::warning('File surat cuti yang dibatalkan gagal dihapus.', ['leave_request_id' => $leaveRequest->id]);
-        }
-        event(new LeaveRequestStatusChanged($leaveRequest, auth()->user(), $oldStatus, $leaveRequest->status, 'cancelled'));
+        $service->finish($result, $actor);
     }
 
     public function requestRevision(LeaveRequest $leaveRequest, Request $request)

@@ -212,7 +212,22 @@
                             <td><span class="leave-balance-number">{{ $balance->carry_forward_two_years_ago }} hari</span></td>
                             <td><span class="leave-balance-number">{{ $balance->total_balance }} hari</span></td>
                             <td>{{ $balance->used_days }} hari</td>
-                            <td>{{ $balance->reserved_days }} hari</td>
+                            <td>
+                                {{ $balance->reserved_days }} hari
+                                @if(isset($balance->releasable_days))
+                                    <button type="button" class="btn btn-primary btn-sm text-nowrap d-block mt-1"
+                                        data-toggle="modal" data-target="#releaseReservedBalanceModal"
+                                        data-release-url="{{ route('cuti.balances.release', $balance->id) }}"
+                                        data-employee="{{ $balance->user->name }}"
+                                        data-leave-type="{{ $balance->leaveType->name }}"
+                                        data-year="{{ $balance->year }}"
+                                        data-reserved="{{ $balance->reserved_days }}"
+                                        data-releasable="{{ $balance->releasable_days }}"
+                                        data-active-requests="{{ $balance->active_reservations->toJson() }}">
+                                        Kembalikan
+                                    </button>
+                                @endif
+                            </td>
                             <td>
                                 <span class="badge leave-balance-remaining badge-{{ $balance->remaining_balance > 0 ? 'success' : 'secondary' }}">
                                     {{ $balance->remaining_balance }} hari
@@ -253,11 +268,63 @@
     </div>
     <div class="card-footer clearfix">{{ $balances->links() }}</div>
 </div>
+
+<div class="modal fade" id="releaseReservedBalanceModal" tabindex="-1" aria-labelledby="releaseReservedBalanceTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+        <form method="POST" class="modal-content">
+            @csrf
+            <input type="hidden" name="expected_reserved_days">
+            <div class="modal-header">
+                <h5 class="modal-title" id="releaseReservedBalanceTitle">Kembalikan Saldo Tertahan</h5>
+                <button type="button" class="close" data-dismiss="modal" aria-label="Tutup"><span aria-hidden="true">&times;</span></button>
+            </div>
+            <div class="modal-body">
+                <p id="releaseReservedBalanceSummary"></p>
+                <fieldset class="form-group d-none" id="releaseActiveRequestsGroup">
+                    <legend class="col-form-label pt-0 font-weight-bold">Pengajuan aktif yang akan dibatalkan</legend>
+                    <p class="small text-muted">Memilih pengajuan akan menghentikan persetujuan, mengembalikan saldo yang tertahan, dan mengeluarkan pengajuan dari riwayat pegawai.</p>
+                    <div id="releaseActiveRequests"></div>
+                </fieldset>
+                <div id="releaseUnusedDaysGroup">
+                    <label for="releaseReservedDays">Hari tertahan di luar pengajuan aktif yang dikembalikan</label>
+                    <input type="number" class="form-control" name="release_days" id="releaseReservedDays" min="0" required>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-dismiss="modal">Batal</button>
+                <button type="submit" class="btn btn-primary">Kembalikan ke Saldo</button>
+            </div>
+        </form>
+    </div>
+</div>
 @endsection
 
 @push('scripts')
 <script>
     $(function () {
+        $('#releaseReservedBalanceModal').on('show.bs.modal', function (event) {
+            var data = $(event.relatedTarget).data();
+            var modal = $(this);
+            var requests = data.activeRequests || [];
+            var list = modal.find('#releaseActiveRequests').empty();
+            modal.find('#releaseActiveRequestsGroup').toggleClass('d-none', requests.length === 0);
+            requests.forEach(function (request) {
+                var id = 'releaseLeaveRequest' + request.id;
+                list.append($('<div class="form-check"></div>').append(
+                    $('<input type="checkbox" name="cancel_request_ids[]" class="form-check-input">').attr('id', id).val(request.id),
+                    $('<label class="form-check-label"></label>').attr('for', id).text(request.label + ' · ' + request.days + ' hari')
+                ));
+            });
+            modal.find('form').attr('action', data.releaseUrl);
+            modal.find('[name="expected_reserved_days"]').val(data.reserved);
+            modal.find('#releaseUnusedDaysGroup').toggleClass('d-none', !data.releasable);
+            modal.find('#releaseReservedDays').attr('max', data.releasable)
+                .prop('disabled', !data.releasable).val(requests.length ? 0 : data.releasable);
+            modal.find('#releaseReservedBalanceSummary').text(
+                data.employee + ' · ' + data.leaveType + ' · ' + data.year + ' · Tertahan ' + data.reserved + ' hari'
+            );
+        });
+
         var $yearInput = $('#annualBalanceYear');
         var $annualModal = $('#annualBalanceModal');
         var $previousCarryInput = $('#annualBalanceCarryPrevious');

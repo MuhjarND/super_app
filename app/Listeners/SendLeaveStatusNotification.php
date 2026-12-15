@@ -20,7 +20,8 @@ class SendLeaveStatusNotification
     public function handle(LeaveRequestStatusChanged $event)
     {
         $leaveRequest = $event->leaveRequest->fresh(['user', 'leaveType', 'approvals.approver']);
-        if (!$leaveRequest || ($leaveRequest->status === LeaveRequest::STATUS_CANCELLED && $event->eventName !== 'cancelled')) {
+        if (!$leaveRequest || ($leaveRequest->status === LeaveRequest::STATUS_CANCELLED
+            && !in_array($event->eventName, ['cancelled', LeaveRequest::AUDIT_CANCELLED_FROM_BALANCE], true))) {
             return;
         }
 

@@ -216,6 +216,7 @@ Route::middleware(['auth'])->group(function () {
 
         Route::get('/saldo', 'LeaveReportController@balances')->name('balances.index');
         Route::post('/saldo', 'LeaveReportController@storeAnnualBalance')->name('balances.store');
+        Route::post('/saldo/{leaveBalance}/kembalikan', 'LeaveReportController@releaseReservedBalance')->name('balances.release');
         Route::get('/saldo/pdf', 'LeaveReportController@balancesPdf')->name('balances.pdf');
         Route::get('/saldo/excel', 'LeaveReportController@balancesExcel')->name('balances.excel');
         Route::get('/laporan', 'LeaveReportController@index')->name('reports.index');
